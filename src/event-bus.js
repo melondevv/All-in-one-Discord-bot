@@ -72,12 +72,16 @@ function ensureTable() {
         actor_id TEXT,
         actor_name TEXT,
         target_id TEXT,
-        summary TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_domain_events_guild ON domain_events (guild_id, id DESC);
     `);
+    const cols = new Set(db.prepare('PRAGMA table_info(domain_events)').all().map((c) => c.name));
+    if (!cols.has('actor_name')) db.exec('ALTER TABLE domain_events ADD COLUMN actor_name TEXT');
+    if (!cols.has('summary')) db.exec("ALTER TABLE domain_events ADD COLUMN summary TEXT NOT NULL DEFAULT ''");
+    if (!cols.has('payload_json')) db.exec("ALTER TABLE domain_events ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}'");
     tableReady = true;
   } catch (error) {
     console.warn(`[event-bus] could not create domain_events: ${error.message}`);
