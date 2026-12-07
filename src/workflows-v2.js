@@ -628,7 +628,12 @@ function traceWorkflow(workflow, ctx) {
 
 function simulationContext(guildId, workflow, sampleEvent, options) {
   const sample = sampleEvent && typeof sampleEvent === 'object' ? sampleEvent : {};
-  const event = eventShape(sample.event && typeof sample.event === 'object' ? sample.event : sample, guildId, workflow.trigger);
+  const nested = sample.event && typeof sample.event === 'object' ? sample.event : {};
+  const event = eventShape({
+    ...sample,
+    ...nested,
+    data: { ...(sample.data ?? {}), ...(nested.data ?? {}) },
+  }, guildId, workflow.trigger);
   const data = event.data;
   const member = sample.member && typeof sample.member === 'object' ? sample.member : null;
   const roleIds = [sample.memberRoles, sample.rolesHeld, data.memberRoles, data.roleIds].find((value) => Array.isArray(value));
@@ -638,7 +643,7 @@ function simulationContext(guildId, workflow, sampleEvent, options) {
     guild: options.client?.guilds?.cache?.get?.(guildId) ?? options.guild ?? null,
     member, memberId: sample.memberId ?? member?.id, roleIds,
     channelId: sample.channelId ?? data.channelId,
-    content: sample.content ?? data.content ?? event.summary,
+    content: sample.content ?? sample.text ?? data.content ?? event.summary,
     accountCreatedAt: sample.accountCreatedAt ?? sample.createdAt,
     roles: sample.roles ?? options.roles ?? null, now: sample.now, dryRun: true,
   });
@@ -658,6 +663,9 @@ export function simulateWorkflow(guildId, workflow, sampleEvent = {}, options = 
   try {
     guild = guildIdOf(guildId);
     definition = typeof workflow === 'string' ? findWorkflow(guild, workflow) : cleanWorkflow(workflow, { strict: false });
+    // The lenient clean keeps a half-finished draft readable; the save rules still decide whether
+    // it could ever run, so an enabled rule with no action reports invalid instead of "would run".
+    validateForSave(definition);
   } catch (error) {
     return invalid(error);
   }
@@ -830,7 +838,8 @@ async function onReaction(client, reaction, user) {
 
 const scheduleLastRun = new Map();
 
-function runSchedules(client) {
+// Exported so the schedule tick can be driven by tests without waiting a real minute.
+export function runSchedules(client) {
   const now = Date.now();
   for (const guild of client?.guilds?.cache?.values?.() ?? []) {
     if (!moduleEnabled(guild.id)) continue;
@@ -839,9 +848,13 @@ function runSchedules(client) {
       const key = `${guild.id}:${workflow.id}`;
       const interval = Math.max(5, Number(workflow.interval) || 15) * 60_000;
       const previous = scheduleLastRun.get(key);
-      // One full interval after startup, so a restart never spams a scheduled workflow.
+      // First sight seeds the clock: one full interval after startup, so a restart never spams.
+      if (previous === undefined) {
+        scheduleLastRun.set(key, now);
+        continue;
+      }
+      if (now - previous < interval) continue;
       scheduleLastRun.set(key, now);
-      if (previous === undefined || now - previous < interval) continue;
       const event = eventShape({ type: 'schedule', summary: 'Scheduled run', createdAt: now }, guild.id, 'schedule');
       runMatching(guild.id, contextFor(guild.id, event, { client, guild }));
     }
