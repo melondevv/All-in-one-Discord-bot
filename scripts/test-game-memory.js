@@ -81,8 +81,7 @@ await test('module contract and subcommand build', () => {
   assert.equal(typeof memory.start, 'function');
   assert.deepEqual(Object.keys(memory.components), ['memory']);
   const sub = memory.options(new SlashCommandSubcommandBuilder().setName(memory.key).setDescription(memory.description)).toJSON();
-  assert.equal(sub.options.length, 1);
-  assert.equal(sub.options[0].name, 'opponent');
+  assert.deepEqual(sub.options.map((o) => o.name), ['opponent', 'level']);
   assert.equal(sub.options[0].required, false);
 });
 
@@ -311,6 +310,8 @@ await test('start validation and interactive flow (solo and 2-player)', async ()
   assert.match(forf.out.updated.embeds[0].toJSON().description, new RegExp(`<@${P2}> forfeited.*<@${P1}> wins!`));
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 
 if (failed > 0) {

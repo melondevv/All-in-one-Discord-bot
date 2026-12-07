@@ -9,6 +9,7 @@ import {
   TimestampStyles,
 } from 'discord.js';
 import { sql } from '../db.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { getGuild } from '../settings.js';
 import { embed, ok, reply, theme } from '../theme.js';
 import { auditReason, formatDuration, ID_RE, moderationBlock, parseDuration, truncate, UserError } from '../util.js';
@@ -43,7 +44,18 @@ export async function logCase(guild, record, user, moderator) {
     { name: 'Reason', value: truncate(record.reason || 'No reason given', 1024) },
   ];
   if (record.duration) fields.splice(2, 0, { name: 'Duration', value: formatDuration(record.duration), inline: true });
-  await sendLog(guild, 'moderation', embed(t, { tone: a.tone, title: `${t.e(a.slot)} Case #${record.id} · ${a.label}`, fields })
+  const custom = renderBotEmbed(guild.id, 'moderation.case', {
+    case_id: record.id,
+    action: a.label,
+    user: `${user}`,
+    'user.name': user.username,
+    'user.id': user.id,
+    moderator: `${moderator}`,
+    reason: record.reason || 'No reason given',
+    duration: record.duration ? formatDuration(record.duration) : 'None',
+    server: guild.name,
+  }, { tone: a.tone });
+  await sendLog(guild, 'moderation', custom?.embed ?? embed(t, { tone: a.tone, title: `${t.e(a.slot)} Case #${record.id} · ${a.label}`, fields })
     .setFooter({ text: `User ID ${user.id}` })
     .setTimestamp(record.createdAt));
 }
@@ -56,7 +68,15 @@ async function notify(guild, user, action, reason, duration) {
   const fields = [{ name: 'Reason', value: truncate(reason || 'No reason given', 1024) }];
   if (duration) fields.push({ name: 'Duration', value: formatDuration(duration) });
   try {
-    await user.send({ embeds: [embed(t, { tone: a.tone, text: `${t.e(a.slot)} You were ${a.verb} **${guild.name}**.`, fields })] });
+    const customDm = renderBotEmbed(guild.id, 'moderation.dm', {
+      action: a.label,
+      verb: a.verb ?? action,
+      server: guild.name,
+      reason: reason || 'No reason given',
+      duration: duration ? formatDuration(duration) : 'None',
+      user: `${user}`,
+    }, { tone: a.tone });
+    await user.send({ embeds: [customDm?.embed ?? embed(t, { tone: a.tone, text: `${t.e(a.slot)} You were ${a.verb} **${guild.name}**.`, fields })] });
     return true;
   } catch {
     return false;

@@ -4,7 +4,20 @@ import {
   ago, alert, button, channelOptions, color, count, dcEmpty, discord, duration, emoji, fid, fill, group, h,
   icon, message, multi, number, pickEmoji, roleOptions, segmented, select, text, toggle, words,
 } from '/ui.js';
-import { auditPage, embedsPage, exportImportGroup } from '/pages/phase2.js';
+import { auditPage, exportImportGroup } from '/pages/phase2.js';
+import { embedsStudioPage } from '/pages/embeds-studio.js';
+import { applicationsPage } from '/pages/applications.js';
+import { membersPage } from '/pages/members.js';
+import { approvalRequestsPage, moderationCenterPage, punishmentPresetsPage } from '/pages/moderation-center.js';
+import { monitoringPage, statusPagesPage } from '/pages/monitoring.js';
+import { customizationStudioPage } from '/pages/customization-studio.js';
+import { layoutBuilderPage } from '/pages/layout-widgets.js';
+import { responseEditorPage } from '/pages/response-editor.js';
+import { commandBuilderPage, moduleStudioPage } from '/pages/module-studio.js';
+import { accountabilityPage, granularPermsPage } from '/pages/accountability.js';
+import { CONTROL_CENTER_PAGE } from '/pages/control-center.js';
+import { shieldPage, supportInboxPage } from '/pages/support-shield.js';
+import { automationToolsPage, serverDoctorPage } from '/pages/doctor-tools.js';
 import { customCommandsPage, schedulesPage, starboardPage } from '/pages/phase4.js';
 import { alertsPage, minecraftPage } from '/pages/phase5.js';
 import { ticketsPage } from '/pages/tickets-v2.js';
@@ -19,7 +32,7 @@ import { workflowsPage } from '/pages/workflows.js';
 import { insightsPage } from '/pages/insights.js';
 import { staffPage } from '/pages/staff.js';
 
-export const GROUPS = ['Server', 'Safety', 'Community', 'Tools'];
+export const GROUPS = ['Server', 'Customize', 'Safety', 'Community', 'Tools'];
 
 export const MODULE_INFO = {
   moderation: ['gavel', 'Ban, kick, time out and warn members. Every action gets a numbered case.'],
@@ -47,7 +60,12 @@ export const MODULE_INFO = {
   minecraft: ['gamepad-2', 'Live auto-updating Java and Bedrock server status embeds plus /mc lookup.'],
   alerts: ['radio', 'Automatic YouTube upload and Twitch live notifications.'],
   fun: ['dices', '8ball, coinflip, roll, rock paper scissors and choose.'],
-  games: ['gamepad-2', 'Button games, a daily Wordle and word scramble rounds.'],
+  games: ['gamepad-2', 'Button games, party games, a daily Wordle and word scramble rounds.'],
+  verification: ['check', 'Verification panel that grants a member role after confirmation.'],
+  applications: ['file-text', 'Custom application forms, drafts, staff reviews and auto-role grants.'],
+  monitoring: ['activity', 'Real-time uptime checks, incidents, Discord status panels and public status pages.'],
+  accountability: ['shield-alert', 'Deterministic staff action tracking, abuse rules and management review cases.'],
+  modmail: ['message-square', 'Private DM-to-thread support bridge with snippets, internal notes and transcripts.'],
 };
 
 const TONES = [
@@ -728,13 +746,15 @@ const tempvoice = {
 };
 
 export const SECTIONS = [
-  overview, insightsPage, appearance, modules, auditPage, staffPage,
-  moderation, automod, logging,
-  welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage,
-  embedsPage, schedulesPage, minecraftPage, music, ticketsPage, tempvoice, statsPage,
+  overview, insightsPage, serverDoctorPage, appearance, modules, moduleStudioPage, auditPage, staffPage, granularPermsPage,
+  customizationStudioPage, layoutBuilderPage, responseEditorPage,
+  moderation, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, logging,
+  membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage,
+  embedsStudioPage, commandBuilderPage, automationToolsPage, monitoringPage, statusPagesPage, schedulesPage, minecraftPage, music, ticketsPage, tempvoice, statsPage,
   permissionsPage, workflowsPage, importPage,
 ];
 export const SECTION_KEYS = new Set(SECTIONS.map((s) => s.key));
+export { CONTROL_CENTER_PAGE };
 
 // ---- Bot-wide settings (owners) -------------------------------------------------------------
 
@@ -765,6 +785,52 @@ function installGroup(ctx) {
       h('div', { class: 'action-row' },
         button(`Install ${plural(keys.length, 'emoji')}`, { kind: 'primary', icon: 'wand-sparkles', disabled: !keys.length || Boolean(blocked), onclick: run }),
         blocked && h('p', { class: 'field-hint' }, blocked))));
+}
+
+// The game emojis (letter tiles, cards, Minesweeper numbers) upload in the background, so this
+// polls the status until the upload is done.
+function gameEmojiGroup(ctx) {
+  const status = ctx.me.gameEmojis;
+  if (!status) return null;
+  const line = h('p', { class: 'field-hint' });
+  let wasRunning = false;
+  const show = (s) => {
+    ctx.me.gameEmojis = s;
+    line.textContent = s.running ? `Uploading: ${s.installed} of ${s.total} done. You can leave this page.`
+      : s.error ? `Stopped at ${s.installed} of ${s.total}. Discord said: ${s.error}`
+        : s.installed >= s.total ? `All ${s.total} are installed. The games use them now.` : `${s.installed} of ${s.total} installed.`;
+    install.disabled = s.running || s.installed >= s.total;
+    if (wasRunning && !s.running) ctx.toast(s.error ? 'The game emojis stopped uploading.' : 'The game emojis are installed.', s.error ? 'error' : 'success');
+    wasRunning = s.running;
+  };
+  const poll = async () => {
+    if (!line.isConnected) return;
+    try {
+      const s = await ctx.fetch('/bot/game-emojis');
+      show(s);
+      if (s.running) setTimeout(poll, 3000);
+    } catch (error) {
+      ctx.toast(error.message, 'error');
+    }
+  };
+  const install = button('Install game emojis', {
+    kind: 'primary',
+    icon: 'dices',
+    onclick: async () => {
+      install.disabled = true;
+      try {
+        show(await ctx.post('/bot/game-emojis/install', {}));
+        setTimeout(poll, 3000);
+      } catch (error) {
+        ctx.toast(error.message, 'error');
+        install.disabled = false;
+      }
+    },
+  });
+  show(status);
+  if (status.running) setTimeout(poll, 3000);
+  return group('Game emojis', `Letter tiles for Wordle, playing cards for Blackjack and Higher or Lower, and Minesweeper numbers: ${status.total} app emojis. They upload once, in the background, and are hidden from the emoji pickers. Until they are installed, the games use plain emojis and text.`,
+    h('div', { class: 'field' }, h('div', { class: 'action-row' }, install, line)));
 }
 
 function formatBytes(bytes) {
@@ -1080,6 +1146,7 @@ export const BOT_PAGE = {
         intro: 'The default for every server. Pick an app emoji or paste any emoji.',
       })),
       withId('pack', installGroup(ctx)),
+      gameEmojiGroup(ctx),
       withId('updates', updatesGroup(ctx)),
       withId('health', healthGroup(ctx)),
     ];

@@ -82,9 +82,8 @@ await test('module contract and subcommand build', () => {
   assert.equal(typeof battleship.start, 'function');
   assert.deepEqual(Object.keys(battleship.components), ['bship']);
   const sub = battleship.options(new SlashCommandSubcommandBuilder().setName(battleship.key).setDescription(battleship.description)).toJSON();
-  assert.equal(sub.options.length, 1);
-  assert.equal(sub.options[0].name, 'opponent');
-  assert.equal(sub.options[0].required, true);
+  assert.deepEqual(sub.options.map((o) => o.name), ['opponent', 'level']);
+  assert.equal(sub.options[0].required, false);
 });
 
 await test('placeFleet: 7 ship cells, in bounds, no overlap, straight lines over 200 seeds', () => {
@@ -345,6 +344,8 @@ await test('interactive flow: start, accept, setup, ready, turn enforcement, my 
   await assert.rejects(battleship.components.bship(makeComp(P1).interaction, ['fleet', fakeMsg.id]), UserError);
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 
 if (failed > 0) {

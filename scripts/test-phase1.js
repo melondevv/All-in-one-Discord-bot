@@ -70,7 +70,7 @@ await test('updater: semver parsing and comparisons', () => {
 });
 
 await test('updater: repo validation and settings schema', () => {
-  assert.ok(updater.isValidRepo('jagvijayt-bot/All-in-one-Discord-bot'));
+  assert.ok(updater.isValidRepo('melondevv/All-in-one-Discord-bot'));
   assert.ok(!updater.isValidRepo(''));
   assert.ok(!updater.isValidRepo('../evil'));
   assert.ok(!updater.isValidRepo('owner/repo/extra'));
@@ -245,5 +245,7 @@ await test('supervisor: automatically rolls back failed update and boots previou
   }
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 console.log(process.exitCode ? 'Some Phase 1 checks failed.' : `All ${passed} Phase 1 checks passed.`);

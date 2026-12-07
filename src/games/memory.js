@@ -2,12 +2,14 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import { embed, note, reply, theme } from '../theme.js';
 import { UserError } from '../util.js';
+import { createBotMemory, levelOption, memoryBotTurn, normalizeLevel, rememberCard } from './ai.js';
 
 export const EMOJIS = ['🍎', '🍌', '🍇', '🍉', '🍒', '🍋', '🥝', '🍑', '🍍', '🥥'];
 
 const MOVE_MS = 120_000;
 const SOLO_MS = 600_000;
 const REVEAL_MS = 2_000;
+const BOT_FLIP_MS = 1_500;
 
 const games = new Map(); // message id -> game state
 
@@ -66,6 +68,8 @@ export function createMemoryState({
   deck = newDeck(),
   messageId = null,
   phase = players.length === 1 ? 'playing' : 'pending',
+  botId = null,
+  level = 'medium',
 }) {
   const solo = players.length === 1;
   return {
@@ -73,6 +77,9 @@ export function createMemoryState({
     channelId,
     solo,
     players,
+    botId,
+    level: normalizeLevel(level),
+    botMemory: createBotMemory(),
     turn: 0,
     phase,
     deck,
@@ -116,6 +123,7 @@ function statusText(state) {
   const [p0, p1] = state.players;
   const [s0, s1] = state.scores;
   const header = `<@${p0}> **${s0}** · <@${p1}> **${s1}**`;
+  const botLine = state.botId ? `\nPlaying against <@${state.botId}> on ${state.level}.` : '';
   let status;
   if (done) {
     if (state.reason === 'cleared') {
@@ -135,7 +143,7 @@ function statusText(state) {
     else if (state.lastEvent === 'match') status = `<@${cur}> found a pair and goes again! You have 2 minutes.`;
     else status = `<@${cur}>'s turn. You have 2 minutes.`;
   }
-  return `${header}\n${status}`;
+  return `${header}${botLine}\n${status}`;
 }
 
 function cardRows(state, done) {
@@ -204,6 +212,7 @@ function clearTimers(state) {
 
 function arm(state) {
   clearTimeout(state.timer);
+  if (state.botId && state.players[state.turn] === state.botId) return;
   const ms = state.solo ? SOLO_MS : MOVE_MS;
   state.timer = setTimeout(() => expire(state), ms);
   state.timer.unref?.();
@@ -211,6 +220,7 @@ function arm(state) {
 
 function expire(state) {
   if (games.get(state.messageId) !== state) return;
+  if (state.phase === 'playing' && state.botId && state.players[state.turn] === state.botId) return;
   games.delete(state.messageId);
   clearTimers(state);
   const wasPending = state.phase === 'pending';
@@ -243,8 +253,78 @@ function findGame(interaction, id) {
   return state;
 }
 
+function botFirst(state, picks) {
+  if (games.get(state.messageId) !== state || state.phase !== 'playing') return;
+  if (state.players[state.turn] !== state.botId || state.open.length) return;
+  if (flip(state, picks[0]) === 'invalid') return;
+  state.message.edit(boardPayload(state)).catch(() => {});
+  state.flipTimer = setTimeout(() => botSecond(state, picks), BOT_FLIP_MS);
+  state.flipTimer.unref?.();
+}
+
+function botSecond(state, picks) {
+  if (games.get(state.messageId) !== state || state.phase !== 'playing') return;
+  if (state.players[state.turn] !== state.botId) return;
+  const result = flip(state, picks[1]);
+
+  if (result === 'match') {
+    if (isCleared(state)) {
+      finish(state, 'cleared');
+      state.message.edit(boardPayload(state)).catch(() => {});
+      return;
+    }
+    // A pair earns another turn, exactly like a person.
+    state.lastEvent = 'match';
+    state.message.edit(boardPayload(state)).catch(() => {});
+    state.flipTimer = setTimeout(() => botTurn(state), BOT_FLIP_MS);
+    state.flipTimer.unref?.();
+    return;
+  }
+
+  if (result !== 'miss') return;
+  state.lastEvent = 'miss';
+  state.message.edit(boardPayload(state)).catch(() => {});
+  state.flipTimer = setTimeout(() => {
+    if (games.get(state.messageId) !== state || state.phase !== 'playing') return;
+    closeMismatch(state);
+    arm(state);
+    state.message.edit(boardPayload(state)).catch(() => {});
+  }, REVEAL_MS);
+  state.flipTimer.unref?.();
+}
+
+// Runs the bot's turn on timers that edit the stored message, never the interaction.
+function botTurn(state) {
+  if (games.get(state.messageId) !== state || state.phase !== 'playing') return;
+  if (state.players[state.turn] !== state.botId) return;
+  const picks = memoryBotTurn(state, state.botMemory, state.level);
+  if (picks.length < 2) return;
+  botFirst(state, picks);
+}
+
 async function start(interaction) {
   const opponent = interaction.options.getUser('opponent', false);
+  const level = normalizeLevel(interaction.options.getString?.('level'));
+  const botId = interaction.client?.user?.id ?? null;
+  if (opponent && botId && opponent.id === botId) {
+    await interaction.deferReply();
+    const message = await interaction.fetchReply();
+    const state = createMemoryState({
+      guildId: interaction.guildId,
+      channelId: interaction.channelId,
+      players: [interaction.user.id, botId],
+      messageId: message.id,
+      phase: 'playing',
+      botId,
+      level,
+    });
+    state.message = message;
+    games.set(message.id, state);
+    arm(state);
+    await interaction.editReply(boardPayload(state));
+    return;
+  }
+
   if (!opponent) {
     await interaction.deferReply();
     const message = await interaction.fetchReply();
@@ -271,6 +351,7 @@ async function start(interaction) {
     guildId: interaction.guildId,
     channelId: interaction.channelId,
     players: [interaction.user.id, opponent.id],
+    level,
     phase: 'pending',
   });
   const message = await interaction.channel.send({ content: `<@${opponent.id}>`, allowedMentions: { users: [opponent.id] } });
@@ -316,6 +397,11 @@ async function onFlip(interaction, id, index) {
   const result = flip(state, index);
   if (result === 'invalid') throw new UserError('That card is already flipped.');
 
+  // The bot watches every card the person turns over.
+  if (state.botId && state.players[state.turn] !== state.botId) {
+    rememberCard(state.botMemory, state.level, index, state.deck[index]);
+  }
+
   if (result === 'first') {
     state.lastEvent = null;
     arm(state);
@@ -346,6 +432,7 @@ async function onFlip(interaction, id, index) {
       closeMismatch(state);
       arm(state);
       state.message.edit(boardPayload(state)).catch(() => {});
+      if (state.botId && state.players[state.turn] === state.botId) botTurn(state);
     }, REVEAL_MS);
     state.flipTimer.unref?.();
   }
@@ -372,8 +459,9 @@ export default {
   description: 'Flip cards and find the pairs',
   options: (sub) => sub.addUserOption((o) => o
     .setName('opponent')
-    .setDescription('Who you want to play (leave blank for solo)')
-    .setRequired(false)),
+    .setDescription('Who you want to play (leave blank for solo, or pick the bot)')
+    .setRequired(false))
+    .addStringOption(levelOption),
   start,
   components: { memory: onMemory },
 };

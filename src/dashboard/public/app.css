@@ -32,6 +32,11 @@
   --sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Motion: ease-out for arrivals, ease-in-out for things already on screen, springs where supported. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
+  --spring: var(--ease-out);
+  --spring-bounce: var(--ease-out);
   --shell: 328px;
   /* Discord dark theme, for the preview only */
   --dc-font: 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -40,6 +45,14 @@
   --dc-text: #dbdee1;
   --dc-header: #f2f3f5;
   --dc-muted: #949ba4;
+}
+
+/* Damped springs sampled into linear(): 2.8% and 12.6% overshoot. Older browsers keep the ease-out above. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.0169, 0.0612, 0.1247, 0.2004, 0.2829, 0.3678, 0.4517, 0.5322, 0.6076, 0.6766, 0.7387, 0.7937, 0.8415, 0.8823, 0.9167, 0.9452, 0.9682, 0.9865, 1.0006, 1.0112, 1.0187, 1.0238, 1.0268, 1.0282, 1.0283, 1.0275, 1.026, 1.024, 1.0218, 1.0194, 1.017, 1.0147, 1.0124, 1.0103, 1.0085, 1.0068, 1.0053, 1.004, 1.0029, 1);
+    --spring-bounce: linear(0, 0.0365, 0.13, 0.2587, 0.4041, 0.5517, 0.6907, 0.8137, 0.9164, 0.9973, 1.0566, 1.096, 1.1182, 1.1261, 1.1232, 1.1125, 1.0969, 1.0788, 1.0601, 1.0422, 1.0263, 1.0128, 1.002, 0.994, 0.9886, 0.9854, 0.9841, 0.9843, 0.9855, 0.9874, 0.9896, 0.992, 0.9943, 0.9963, 0.9981, 0.9995, 1.0006, 1.0013, 1.0018, 1.002, 1);
+  }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -770,6 +783,112 @@ textarea.input { min-height: 84px; line-height: 1.5; resize: vertical; }
 .staff-seg { flex: none; }
 .staff-seg .seg span { padding: 4px 8px; font-size: 12px; }
 
+/* ---- Motion ---- */
+/* Pills are placed by motion.js through --gx/--gy/--gw/--gh and slide with transforms. */
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.glide-host { position: relative; }
+.glide-host > :not(.glide, .hover-pill) { position: relative; }
+.glide, .hover-pill { position: absolute; top: var(--gy); left: var(--gx); width: var(--gw); height: var(--gh); transform-origin: 0 0; pointer-events: none; }
+.hover-pill { background: rgba(236, 232, 221, 0.05); opacity: 0; transition: opacity 0.14s var(--ease-out); }
+.hover-pill.is-on { opacity: 1; }
+.module-list > .hover-pill, .picker-grid > .hover-pill { background: var(--raise); }
+.slots > .hover-pill { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.server-list > .hover-pill { background: rgba(236, 232, 221, 0.035); }
+.side-nav.glide-host .nav-link:hover, .module-list.glide-host .module-link:hover, .picker-grid.glide-host .picker-item:hover { background: transparent; }
+.slots.glide-host .slot:hover { border-color: transparent; background: transparent; }
+
+/* Current page in the sidebar */
+.side-nav > .glide { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.side-nav.glide-host .nav-link[aria-current='page'] { background: transparent; box-shadow: none; }
+.nav-link .icon { transition: color 0.2s var(--ease-out), transform 0.3s var(--spring-bounce); }
+.nav-link:active .icon { transform: scale(0.88); }
+
+/* Current server marker on the rail */
+.rail > .glide { left: 0; top: calc(var(--gy) + 6px); width: 4px; height: 36px; background: var(--rind-pale); }
+.rail.glide-host .rail-item[aria-current]::before { opacity: 0; }
+.rail-item::before { transition: height 0.35s var(--spring), opacity 0.2s; }
+
+/* Tab underline and segmented thumb */
+.tabs > .glide { top: auto; bottom: 0; left: calc(var(--gx) + 8px); width: calc(var(--gw) - 16px); height: 2px; background: var(--rind-pale); }
+.tabs.glide-host .tab[aria-selected='true']::after { display: none; }
+.tab { transition: color 0.18s var(--ease-out); }
+.segmented > .glide { background: var(--rind-dark); box-shadow: inset 0 0 0 1px var(--rind-mid); }
+.segmented.glide-host .seg input:checked + span { background: transparent; box-shadow: none; }
+.seg span { transition: color 0.2s var(--ease-out); }
+
+/* Pixel notch morph on server icons: rounder at rest, squarer when hovered or open. */
+@property --n { syntax: '<length>'; inherits: false; initial-value: 3px; }
+.rail-icon { --n: 9px; transition: --n 0.45s var(--spring), background-color 0.2s, filter 0.2s, transform 0.25s var(--spring-bounce); }
+.rail-item:hover .rail-icon, .rail-item[aria-current] .rail-icon { --n: 4px; }
+.rail-item:active .rail-icon { transform: scale(0.93); }
+
+/* Press feedback */
+.btn { transition: background-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.16s var(--ease-out); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn-icon:active:not(:disabled), .chip-x:active { transform: scale(0.9); }
+.token, .chip-x, .emoji-pick, .slot, .picker-item, .perm-cell { transition: border-color 0.15s, background-color 0.15s, color 0.15s, transform 0.16s var(--ease-out); }
+.token:active, .emoji-pick:active, .slot:active, .picker-item:active, .perm-cell:active:not(:disabled) { transform: scale(0.95); }
+.check { transition: border-color 0.15s, background-color 0.15s; }
+a { transition: color 0.15s; }
+
+/* Switch: the thumb springs across and stretches while pressed. */
+.switch { transition: background-color 0.25s var(--ease-out), border-color 0.2s; }
+.switch::before { transition: transform 0.5s var(--spring-bounce), width 0.2s var(--ease-out), background-color 0.2s; }
+.switch:active:not(:disabled)::before { width: 18px; }
+.switch:checked:active:not(:disabled)::before { transform: translateX(14px); }
+
+/* Focus rings fade in instead of snapping. */
+.input, .select { outline: 2px solid transparent; outline-offset: -1px; transition: border-color 0.15s, background-color 0.15s, outline-color 0.18s var(--ease-out); }
+
+/* Save bar: springs up, shows how long "Saved" stays, and pops its check. */
+.savebar { overflow: hidden; transform-origin: 50% 100%; animation: bar-in 0.55s var(--spring) both; }
+.savebar.is-saved::after { content: ''; position: absolute; right: 0; bottom: 0; left: 0; height: 2px; background: var(--accent, var(--rind-pale)); transform-origin: left; animation: drain 2.5s linear forwards; }
+.savebar.is-saved .savebar-text .icon, .toast-success > .icon { animation: pop 0.55s var(--spring-bounce) both; }
+@keyframes bar-in { from { opacity: 0; transform: translateY(18px) scale(0.96); filter: blur(4px); } }
+@keyframes drain { to { transform: scaleX(0); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.4); } }
+
+/* Toasts drop in from the corner; the old one fades out on top of the new one. */
+.toast { transform-origin: top right; animation: toast-in 0.55s var(--spring) both; }
+.toast.is-leaving { position: absolute; top: 0; right: 0; left: 0; pointer-events: none; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-12px) scale(0.95); filter: blur(4px); } }
+
+/* Emoji picker opens from its anchor. */
+.picker { transform-origin: top left; transition: opacity 0.18s var(--ease-out), transform 0.45s var(--spring), overlay 0.2s allow-discrete, display 0.2s allow-discrete; }
+@starting-style { .picker:popover-open { opacity: 0; transform: translateY(-6px) scale(0.97); } }
+
+.nav-open .scrim { animation: fade-in 0.3s var(--ease-out); }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* Rolling numbers (motion.js splits them into digits) */
+.facts dd { font-variant-numeric: tabular-nums; }
+.digit, .digit-sep { display: inline-block; white-space: pre; }
+.digit { animation: digit-in 0.7s var(--spring) both; animation-delay: calc(var(--i) * 30ms); }
+@keyframes digit-in { from { opacity: 0; transform: translateY(0.6em); filter: blur(4px); } }
+
+/* Loading skeleton: shaped like the page, shown only when loading takes a moment. */
+.page-skeleton { animation: fade-in 0.4s 0.18s var(--ease-out) both; }
+.skel { display: block; background: linear-gradient(100deg, rgba(236, 232, 221, 0.045) 30%, rgba(236, 232, 221, 0.1) 50%, rgba(236, 232, 221, 0.045) 70%) 0 0 / 300% 100%; animation: shimmer 1.8s var(--ease-in-out) infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.skel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+.skel-icon { width: 24px; height: 24px; }
+.skel-heading { width: min(240px, 60%); height: 28px; }
+.skel-group { display: flex; flex-direction: column; gap: 20px; padding: 20px; border: 1px solid var(--line); background: var(--panel); }
+.skel-title { width: 140px; height: 18px; }
+.skel-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.skel-line { width: min(320px, 60%); height: 12px; }
+.skel-short { width: 40%; }
+.skel-control { width: 42px; height: 24px; flex: none; }
+.skel-stage { display: flex; flex-direction: column; gap: 12px; }
+.skel-dc { padding: 16px; border: 1px solid #1e1f22; border-radius: 8px; background: var(--dc-bg); }
+.skel-msg { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; }
+.skel-avatar { width: 40px; height: 40px; border-radius: 50%; }
+.skel-lines { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.skel-lines .skel-line { width: 70%; }
+.skel-lines .skel-short { width: 45%; }
+
 /* ---- Narrow screens ---- */
 
 @media (max-width: 1180px) {
@@ -883,4 +1002,69 @@ textarea.input { min-height: 84px; line-height: 1.5; resize: vertical; }
   .perm-role-col { min-width: 140px; }
   .setup-head { flex-direction: column; }
   .setup-head-actions { width: 100%; justify-content: space-between; }
+}
+
+/* ---- Insights chart motion ---- */
+
+.is-drawing .chart-line:not(.chart-line-dashed) {
+  stroke-dasharray: 1;
+  animation: chart-line-draw 780ms var(--ease-out) both;
+}
+
+.is-drawing .chart-line-dashed {
+  animation: chart-fade-in 520ms var(--ease-out) 220ms both;
+}
+
+.is-drawing .chart-area {
+  animation: chart-area-reveal 680ms var(--ease-out) 120ms both;
+}
+
+.is-drawing .chart-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: chart-bar-grow 520ms var(--spring) min(calc(var(--i, 0) * var(--step, 18ms)), 300ms) both;
+}
+
+.is-drawing .chart-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-dot-pop 360ms var(--spring-bounce) calc(660ms + min(calc(var(--i, 0) * var(--dot-step, 14ms)), 220ms)) both;
+}
+
+@keyframes chart-line-draw {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  6% { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes chart-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes chart-area-reveal {
+  from { opacity: 0; clip-path: inset(0 100% 0 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+
+@keyframes chart-bar-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+@keyframes chart-dot-pop {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-drawing .chart-line:not(.chart-line-dashed) {
+    stroke-dasharray: none;
+    animation: chart-fade-in 180ms var(--ease-out) both;
+  }
+  .is-drawing .chart-line-dashed,
+  .is-drawing .chart-area,
+  .is-drawing .chart-bar,
+  .is-drawing .chart-dot {
+    animation: chart-fade-in 180ms var(--ease-out) both;
+  }
 }

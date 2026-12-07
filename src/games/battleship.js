@@ -2,6 +2,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import { embed, note, reply, theme } from '../theme.js';
 import { UserError } from '../util.js';
+import { battleshipShot, levelOption, normalizeLevel } from './ai.js';
 
 export const ROWS = 4;
 export const COLS = 5;
@@ -108,11 +109,15 @@ export function createBattleshipState({
   messageId = null,
   phase = 'pending',
   boards = [createBoard(), createBoard()],
+  botId = null,
+  level = 'medium',
 }) {
   return {
     guildId,
     channelId,
     players,
+    botId,
+    level: normalizeLevel(level),
     turn: 0,
     phase,
     boards,
@@ -149,7 +154,9 @@ export function setupPayload(state) {
   const t = theme(state.guildId);
   const [p0, p1] = state.players;
   const done = state.phase === 'done';
-  let status = 'Both players: set up your fleet. You have 2 minutes.';
+  let status = state.botId
+    ? 'Set up your fleet. The bot is ready. You have 2 minutes.'
+    : 'Both players: set up your fleet. You have 2 minutes.';
   if (done) {
     if (state.reason === 'forfeit') status = `<@${state.players[state.loser]}> forfeited. <@${state.players[1 - state.loser]}> wins!`;
     else if (state.reason === 'setup-timeout') status = `<@${state.players[state.loser]}> didn't ready up in time. <@${state.players[1 - state.loser]}> wins!`;
@@ -159,10 +166,11 @@ export function setupPayload(state) {
     `<@${p0}>: ${state.ready[0] ? 'Ready' : 'Setting up...'}`,
     `<@${p1}>: ${state.ready[1] ? 'Ready' : 'Setting up...'}`,
   ].join('\n');
+  const botLine = state.botId ? `\nPlaying against <@${state.botId}> on ${state.level}.` : '';
 
   return {
     content: '',
-    embeds: [embed(t, { title: `${t.e('dice')} Battleship`, text: `<@${p0}> vs <@${p1}>\n${status}\n\n${readiness}` })],
+    embeds: [embed(t, { title: `${t.e('dice')} Battleship`, text: `<@${p0}> vs <@${p1}>${botLine}\n${status}\n\n${readiness}` })],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`bship:setup:${state.messageId}`).setLabel('Set up my fleet').setStyle(ButtonStyle.Primary).setDisabled(done),
       new ButtonBuilder().setCustomId(`bship:forfeit:${state.messageId}`).setLabel('Forfeit').setStyle(ButtonStyle.Danger).setDisabled(done),
@@ -243,6 +251,7 @@ export function playPayload(state) {
   }
 
   const lines = [`<@${p0}> vs <@${p1}>`];
+  if (state.botId) lines.push(`Playing against <@${state.botId}> on ${state.level}.`);
   if (state.lastEvent) lines.push(state.lastEvent);
   lines.push(status);
   lines.push('');
@@ -262,12 +271,14 @@ export function playPayload(state) {
 
 function arm(state) {
   clearTimeout(state.timer);
+  if (state.botId && state.players[state.turn] === state.botId) return;
   state.timer = setTimeout(() => expire(state), MOVE_MS);
   state.timer.unref?.();
 }
 
 function expire(state) {
   if (games.get(state.messageId) !== state) return;
+  if (state.phase === 'playing' && state.botId && state.players[state.turn] === state.botId) return;
   games.delete(state.messageId);
   clearTimeout(state.timer);
   const prevPhase = state.phase;
@@ -310,16 +321,50 @@ function requirePlayer(interaction, state) {
 }
 
 async function start(interaction) {
-  const opponent = interaction.options.getUser('opponent', true);
-  if (opponent.id === interaction.user.id) throw new UserError("You can't play against yourself.");
-  if (opponent.bot) throw new UserError('Pick a real person to play against.');
+  const opponent = interaction.options.getUser('opponent', false);
+  const level = normalizeLevel(interaction.options.getString?.('level'));
+  const botId = interaction.client?.user?.id ?? null;
+  const vsBot = !opponent || opponent.id === botId;
+
+  if (!vsBot) {
+    if (opponent.id === interaction.user.id) throw new UserError("You can't play against yourself.");
+    if (opponent.bot) throw new UserError('Pick a real person to play against.');
+  }
   if (!interaction.channel?.isTextBased()) throw new UserError('Play this in a regular text channel.');
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  if (vsBot) {
+    if (!botId) throw new UserError('The bot is not ready. Try again in a moment.');
+    const state = createBattleshipState({
+      guildId: interaction.guildId,
+      channelId: interaction.channelId,
+      players: [interaction.user.id, botId],
+      phase: 'setup',
+      botId,
+      level,
+    });
+    // The bot's fleet is placed at random and locked in; only the person sets up.
+    state.ready[1] = true;
+    const message = await interaction.channel.send({ content: '', allowedMentions: { parse: [] } });
+    state.messageId = message.id;
+    state.message = message;
+    games.set(message.id, state);
+    await message.edit(setupPayload(state));
+    arm(state);
+
+    const t = theme(interaction.guildId);
+    await reply(interaction, {
+      embeds: [note(t, 'dice', `Game started against <@${botId}> on ${level}. Set up your fleet when you're ready.`)],
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
 
   const state = createBattleshipState({
     guildId: interaction.guildId,
     channelId: interaction.channelId,
     players: [interaction.user.id, opponent.id],
+    level,
     phase: 'pending',
   });
   const message = await interaction.channel.send({ content: `<@${opponent.id}>`, allowedMentions: { users: [opponent.id] } });
@@ -395,6 +440,14 @@ async function readyFleet(interaction, id) {
   await state.message.edit(setupPayload(state)).catch(() => {});
 }
 
+function shotText(state, index, outcome) {
+  const shooter = state.players[state.turn];
+  const coord = cellLabel(index);
+  if (outcome.result === 'miss') return `<@${shooter}> fired at **${coord}**: Miss.`;
+  if (outcome.result === 'hit') return `<@${shooter}> fired at **${coord}**: Hit!`;
+  return `<@${shooter}> fired at **${coord}**: Sunk a ship of ${outcome.length}!`;
+}
+
 async function onFire(interaction, id, index) {
   const state = findGame(interaction, id);
   const idx = requirePlayer(interaction, state);
@@ -407,11 +460,8 @@ async function onFire(interaction, id, index) {
   if (outcome.result === 'repeat') throw new UserError('You already fired at that square.');
   if (outcome.result === 'invalid') return;
 
-  const shooter = state.players[state.turn];
-  const coord = cellLabel(index);
-  if (outcome.result === 'miss') state.lastEvent = `<@${shooter}> fired at **${coord}**: Miss.`;
-  else if (outcome.result === 'hit') state.lastEvent = `<@${shooter}> fired at **${coord}**: Hit!`;
-  else state.lastEvent = `<@${shooter}> fired at **${coord}**: Sunk a ship of ${outcome.length}!`;
+  const humanLine = shotText(state, index, outcome);
+  state.lastEvent = humanLine;
 
   if (allSunk(targetBoard)) {
     games.delete(state.messageId);
@@ -419,10 +469,33 @@ async function onFire(interaction, id, index) {
     state.phase = 'done';
     state.reason = 'win';
     state.winner = state.turn;
-  } else {
-    state.turn = 1 - state.turn;
-    arm(state);
+    await interaction.update(playPayload(state));
+    return;
   }
+
+  state.turn = 1 - state.turn;
+
+  // The bot fires back right away, so the same update shows both shots.
+  if (state.botId && state.players[state.turn] === state.botId) {
+    const botIndex = battleshipShot(state.boards[1 - state.turn], state.level);
+    if (botIndex !== null) {
+      const botBoard = state.boards[1 - state.turn];
+      const botOutcome = fire(botBoard, botIndex);
+      state.lastEvent = `${humanLine}\n${shotText(state, botIndex, botOutcome)}`;
+      if (allSunk(botBoard)) {
+        games.delete(state.messageId);
+        clearTimeout(state.timer);
+        state.phase = 'done';
+        state.reason = 'win';
+        state.winner = state.turn;
+        await interaction.update(playPayload(state));
+        return;
+      }
+    }
+    state.turn = 1 - state.turn;
+  }
+
+  arm(state);
   await interaction.update(playPayload(state));
 }
 
@@ -459,7 +532,9 @@ async function onBattleship(interaction, [action, id, extra]) {
 export default {
   key: 'battleship',
   description: 'Sink the other fleet before they sink yours',
-  options: (sub) => sub.addUserOption((o) => o.setName('opponent').setDescription('Who you want to play').setRequired(true)),
+  options: (sub) => sub
+    .addUserOption((o) => o.setName('opponent').setDescription('Who you want to play (leave blank to play the bot)').setRequired(false))
+    .addStringOption(levelOption),
   start,
   components: { bship: onBattleship },
 };

@@ -13,6 +13,7 @@ import {
   TimestampStyles,
 } from 'discord.js';
 import { sql } from '../db.js';
+import { renderBotEmbed, trackBotEmbedMessage } from '../bot-embeds.js';
 import { embed, note, reply, theme } from '../theme.js';
 import { parseDuration, truncate, UserError } from '../util.js';
 
@@ -39,17 +40,30 @@ function giveawayMessage(g, winners) {
   if (!ended) text = `Click **Enter** to join.\nEnds ${time(ends, TimestampStyles.RelativeTime)} · ${time(ends, TimestampStyles.LongDateTime)}`;
   else if (winners?.length) text = `Winner${winners.length === 1 ? '' : 's'}: ${mentions(winners)}`;
   else text = 'This giveaway has ended.';
+  const entries = entryCount(g.id);
+  const custom = !ended
+    ? renderBotEmbed(g.guild_id, 'giveaways.active', {
+      prize: g.prize,
+      host: `<@${g.host_id}>`,
+      winners: g.winners,
+      entries,
+      ends: time(ends, TimestampStyles.RelativeTime),
+      giveaway_id: g.id,
+    })
+    : null;
+  const activeEmbed = custom?.embed ?? embed(t, {
+    tone: ended ? 'info' : 'primary',
+    title: `${t.e('giveaway')} ${g.prize}`,
+    text,
+    fields: [
+      { name: 'Hosted by', value: `<@${g.host_id}>`, inline: true },
+      { name: 'Winners', value: `${g.winners}`, inline: true },
+      { name: 'Entries', value: `${entries}`, inline: true },
+    ],
+  }).setFooter({ text: `Giveaway #${g.id}${ended ? ' · ended' : ''}` });
   return {
-    embeds: [embed(t, {
-      tone: ended ? 'info' : 'primary',
-      title: `${t.e('giveaway')} ${g.prize}`,
-      text,
-      fields: [
-        { name: 'Hosted by', value: `<@${g.host_id}>`, inline: true },
-        { name: 'Winners', value: `${g.winners}`, inline: true },
-        { name: 'Entries', value: `${entryCount(g.id)}`, inline: true },
-      ],
-    }).setFooter({ text: `Giveaway #${g.id}${ended ? ' · ended' : ''}` })],
+    ...(custom?.content ? { content: custom.content } : {}),
+    embeds: [activeEmbed],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`giveaway:enter:${g.id}`)
@@ -82,10 +96,18 @@ async function finish(client, g, { count = g.winners, reroll = false } = {}) {
   else if (reroll) text = `New winner${winners.length === 1 ? '' : 's'} for **${g.prize}**: ${mentions(winners)}!`;
   else text = `Congratulations ${mentions(winners)}! You won **${g.prize}**.`;
   if (channel?.isTextBased()) {
+    const customWin = winners.length
+      ? renderBotEmbed(g.guild_id, 'giveaways.winner', {
+        prize: g.prize,
+        winners_list: mentions(winners),
+        giveaway_id: g.id,
+        server: channel.guild?.name ?? '',
+      })
+      : null;
     await channel.send({
-      embeds: [note(t, 'giveaway', text)],
+      embeds: [customWin?.embed ?? note(t, 'giveaway', text)],
       reply: message ? { messageReference: message.id, failIfNotExists: false } : undefined,
-      content: winners.length ? winners.map((id) => `<@${id}>`).join(' ') : undefined,
+      content: customWin?.content || (winners.length ? winners.map((id) => `<@${id}>`).join(' ') : undefined),
       allowedMentions: { users: winners },
     }).catch(() => {});
   }
@@ -144,6 +166,7 @@ const giveaway = {
       try {
         const message = await channel.send(giveawayMessage(g));
         sql('UPDATE giveaways SET message_id = ? WHERE id = ?').run(message.id, g.id);
+        trackBotEmbedMessage(interaction.guildId, 'giveaways.active', channel.id, message.id, { giveawayId: g.id });
       } catch (error) {
         sql('DELETE FROM giveaways WHERE id = ?').run(g.id);
         throw error;

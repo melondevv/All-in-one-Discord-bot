@@ -189,5 +189,7 @@ await test('flow: right, same, wrong and cash out', async () => {
   assert.match(ended, /Final streak: \*\*0\*\*/);
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 console.log(`Higher or Lower: ${passed} tests passed.`);

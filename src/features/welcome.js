@@ -1,5 +1,6 @@
 // Welcome and leave messages, a welcome DM, and roles given to new members.
 import { AttachmentBuilder, Events } from 'discord.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { renderWelcomeCard } from '../cards.js';
 import { getGuild } from '../settings.js';
 import { embed, palette, theme } from '../theme.js';
@@ -9,8 +10,19 @@ import { getStats, inviteVars, waitForJoinInvite } from './invites.js';
 
 // Builds the message for a template. Embeds don't ping, so a {user} template also gets a plain
 // mention above the embed.
-export function messagePayload(member, template, asEmbed, extraVars = {}) {
-  const text = fill(template, { ...memberVars(member), ...extraVars });
+export function messagePayload(member, template, asEmbed, extraVars = {}, embedKey = null) {
+  const vars = { ...memberVars(member), member_count: member.guild.memberCount, ...extraVars };
+  if (embedKey) {
+    const custom = renderBotEmbed(member.guild.id, embedKey, vars);
+    if (custom) {
+      return {
+        content: custom.content || (template.includes('{user}') ? `${member}` : undefined),
+        embeds: [custom.embed],
+        allowedMentions: custom.allowedMentions,
+      };
+    }
+  }
+  const text = fill(template, vars);
   if (!asEmbed) return { content: text };
   const t = theme(member.guild.id);
   return {
@@ -21,7 +33,7 @@ export function messagePayload(member, template, asEmbed, extraVars = {}) {
 
 // Builds the welcome channel payload, attaching a rendered PNG card when enabled.
 export async function welcomePayload(member, settings, extraVars = {}) {
-  const base = messagePayload(member, settings.message, settings.embed, extraVars);
+  const base = messagePayload(member, settings.message, settings.embed, extraVars, 'welcome.join');
   if (!settings.card) return base;
   const vars = { ...memberVars(member), ...extraVars };
   // Image cards can't show Discord mentions, so {user} becomes the display name there.
@@ -116,7 +128,7 @@ export default {
     client.on(Events.GuildMemberRemove, async (member) => {
       const settings = getGuild(member.guild.id);
       if (!settings.modules.welcome || !settings.welcome.leaveChannel) return;
-      await post(member.guild, settings.welcome.leaveChannel, messagePayload(member, settings.welcome.leaveMessage, settings.welcome.embed))
+      await post(member.guild, settings.welcome.leaveChannel, messagePayload(member, settings.welcome.leaveMessage, settings.welcome.embed, {}, 'welcome.leave'))
         .catch((error) => console.warn(`[welcome] ${member.guild.id}: ${error.message}`));
     });
   },

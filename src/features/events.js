@@ -2,6 +2,7 @@
 // before it starts, and when it starts, optionally pinging a role. Set up on the dashboard.
 import { Events, GuildScheduledEventStatus as Status, time, TimestampStyles } from 'discord.js';
 import { sql } from '../db.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { getGuild } from '../settings.js';
 import { embed, theme } from '../theme.js';
 import { fill, truncate } from '../util.js';
@@ -12,7 +13,15 @@ export function eventMessage(guildId, settings, event, kind) {
   const start = Math.floor(event.scheduledStartTimestamp / 1000);
   const text = fill(settings[`${kind}Text`], { event: event.name, time: time(start, TimestampStyles.RelativeTime) });
   const where = event.channelId ? `<#${event.channelId}>` : event.entityMetadata?.location || 'Discord';
-  const card = embed(t, {
+  const custom = renderBotEmbed(guildId, 'announcements.event', {
+    event: event.name,
+    description: event.description || '',
+    when: `${time(start, TimestampStyles.LongDateTime)} · ${time(start, TimestampStyles.RelativeTime)}`,
+    where: truncate(where, 1024),
+    time: time(start, TimestampStyles.RelativeTime),
+    server: event.guild?.name ?? '',
+  });
+  const card = custom?.embed ?? embed(t, {
     title: `${t.e('reminder')} ${event.name}`,
     url: event.url,
     text: event.description ? truncate(event.description, 1000) : undefined,

@@ -12,6 +12,7 @@ import {
 import { sql } from '../db.js';
 import { embed, reply, theme } from '../theme.js';
 import { UserError } from '../util.js';
+import { letterTile, tile } from './tiles.js';
 import { ALLOWED5, ANSWERS5 } from './words.js';
 
 const MAX_GUESSES = 6;
@@ -136,8 +137,10 @@ function absentLetters(state) {
 
 function boardText(state) {
   const rows = state.guesses.map((word) => {
-    const squares = scoreGuess(word, state.answer).map((mark) => SQUARES[mark]).join('');
-    return `${squares}  \`${[...word.toUpperCase()].join(' ')}\``;
+    const marks = scoreGuess(word, state.answer);
+    const tiles = marks.map((mark, i) => tile(letterTile(word[i], mark)));
+    if (tiles.every(Boolean)) return tiles.join('');
+    return `${marks.map((mark) => SQUARES[mark]).join('')}  \`${[...word.toUpperCase()].join(' ')}\``;
   });
   const parts = [];
   if (rows.length) parts.push(rows.join('\n'));

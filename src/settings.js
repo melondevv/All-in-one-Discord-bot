@@ -163,6 +163,11 @@ export const MODULES = {
   alerts: { label: 'Social alerts', on: true },
   fun: { label: 'Fun', on: true },
   games: { label: 'Games', on: true },
+  verification: { label: 'Verification', on: true },
+  applications: { label: 'Applications', on: true },
+  monitoring: { label: 'Status monitoring', on: true },
+  accountability: { label: 'Staff accountability', on: true },
+  modmail: { label: 'Modmail', on: true },
 };
 
 // Dashboard pages that a server manager (Manage Server) may grant to staff roles.
@@ -173,6 +178,9 @@ export const STAFF_PAGE_KEYS = [
   'welcome', 'invites', 'leveling', 'starboard', 'rolemenus', 'suggestions', 'autoresponder',
   'autothreads', 'events', 'counting', 'customcommands', 'alerts',
   'embeds', 'schedules', 'minecraft', 'music', 'tickets', 'tempvoice', 'stats', 'games',
+  'applications', 'members', 'punishments', 'approvals', 'modcenter', 'monitoring', 'statuspages',
+  'studio', 'layout', 'responses', 'modulestudio', 'commandbuilder', 'accountability',
+  'inbox', 'shield', 'doctor', 'automation',
 ];
 
 export const guildSchema = {
@@ -456,11 +464,21 @@ export const guildSchema = {
             page: S.pick('overview', STAFF_PAGE_KEYS),
             access: S.pick('view', ['view', 'edit']),
           },
-          40,
+          80,
         ),
       },
       25,
     ),
+  },
+  verification: {
+    channel: S.id(),
+    role: S.id(),
+    removeRole: S.id(),
+    messageId: S.id(),
+    title: S.str('Server Verification', 256, 1),
+    description: S.str('Click **Verify** below to gain access to **{server}**.', 2000),
+    buttonLabel: S.str('Verify', 80, 1),
+    buttonStyle: S.pick('success', ['primary', 'secondary', 'success', 'danger']),
   },
   // The first-run checklist on the Overview page. Dismissing it is remembered here.
   setup: {

@@ -366,6 +366,8 @@ try {
     assert.equal(off.state.replyPayload?.embeds?.length, 1);
   });
 } finally {
+  const { closeDatabase } = await import('../src/db.js');
+  closeDatabase();
   rmSync(dataDir, { recursive: true, force: true });
 }
 

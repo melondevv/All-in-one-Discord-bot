@@ -18,6 +18,7 @@ import {
   TextInputStyle,
 } from 'discord.js';
 import { sql } from '../db.js';
+import { renderBotEmbed, trackBotEmbedMessage } from '../bot-embeds.js';
 import { getGuild, patchGuild } from '../settings.js';
 import { embed, note, ok, theme } from '../theme.js';
 import { formatTranscriptText, recordRating, saveTranscript, serializeMessages } from '../ticket-store.js';
@@ -137,7 +138,12 @@ export function buildPanelPayload(guildId, panel, panelIndex = 0) {
         }))
     : undefined;
 
-  const panelEmbed = embed(t, {
+  const customPanel = renderBotEmbed(guildId, 'tickets.panel', {
+    title: titleText,
+    description: descriptionText,
+    server: '',
+  });
+  const panelEmbed = customPanel?.embed ?? embed(t, {
     title: truncate(`${t.e('ticket')} ${titleText}`, 256),
     text: descriptionText ? truncate(descriptionText, 4096) : undefined,
     fields: fields?.length ? fields : undefined,

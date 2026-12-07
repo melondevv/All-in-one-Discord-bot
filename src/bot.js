@@ -20,8 +20,20 @@ import {
 import config from '../config.js';
 import { canOpenDashboard, dashboardLink, startAccess } from './access.js';
 import { startAnalytics } from './analytics.js';
+import { initAdvancedDb } from './advanced-db.js';
+import { runMigrations } from './migrations.js';
 import { kv } from './db.js';
 import { getBot, getGuild, MODULES } from './settings.js';
+import { checkCommandGate, recordModuleError, recordModuleRun } from './module-manager.js';
+import { executeCustomCommandV2, startCustomCommandScheduler } from './custom-cmd-builder.js';
+import { startMonitoring } from './monitoring.js';
+import { startPresenceRotator } from './branding-engine.js';
+import { installConsoleHook } from './control-center.js';
+import { startJobScheduler } from './job-scheduler.js';
+import { registerSecretLeakGuard } from './security-guards.js';
+import { startWebhookGateway } from './webhook-gateway.js';
+import { startWorkflowsV2EventHooks } from './workflows-v2.js';
+import { startBackupScheduler } from './backup-migration.js';
 import { fail } from './theme.js';
 import { UserError } from './util.js';
 
@@ -55,11 +67,25 @@ import fun from './features/fun.js';
 import games from './features/games.js';
 import emojis from './features/emoji.js';
 import owner from './features/owner.js';
+import verification from './features/verification.js';
+import applications from './features/applications.js';
+import punishContext from './features/punish-context.js';
+import approvals from './features/approvals.js';
+import accountability from './features/accountability.js';
+import caseCapture from './features/case-capture.js';
+import modmailFeature from './features/modmail.js';
+import reportsFeature from './features/reports.js';
+import appealsFeature from './features/appeals.js';
+import protectionTools from './features/protection-tools.js';
+import shieldFeature from './features/shield.js';
+import communityPlus from './features/community-plus.js';
 
 export const FEATURES = [
   utility, moderation, temproles, automod, logging, invites, welcome, leveling, music, tickets, giveaways, tempvoice,
   autoresponder, rolemenus, suggestions, sticky, autothreads, events, workflows, counting, stats, starboard, schedules, customcommands, minecraft,
   alerts, fun, games, emojis, owner,
+  verification, applications, punishContext, approvals, accountability,
+  caseCapture, modmailFeature, reportsFeature, appealsFeature, protectionTools, shieldFeature, communityPlus,
 ];
 
 // Collects commands and component handlers from every feature. Also used by scripts/check.js.
@@ -115,9 +141,29 @@ async function route(interaction, { commands, components }) {
       if (!entry) {
         if (!interaction.inGuild()) return;
         feature = customcommands;
-        await handleCustomInteraction(interaction);
+        const handledV2 = await executeCustomCommandV2(interaction).catch((err) => {
+          if (err instanceof UserError) throw err;
+          return false;
+        });
+        if (!handledV2) await handleCustomInteraction(interaction);
         return;
       }
+      feature = entry.feature;
+      if (interaction.inGuild()) {
+        const gate = checkCommandGate(interaction.guildId, interaction.commandName, {
+          member: interaction.member,
+          channelId: interaction.channelId,
+          userId: interaction.user.id,
+        });
+        if (!gate.allowed) {
+          await fail(interaction, gate.reason || 'You cannot use this command right now.');
+          return;
+        }
+      }
+      run = () => entry.command.run(interaction);
+    } else if (interaction.isContextMenuCommand()) {
+      const entry = commands.get(interaction.commandName);
+      if (!entry) return;
       feature = entry.feature;
       run = () => entry.command.run(interaction);
     } else if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
@@ -141,14 +187,16 @@ async function route(interaction, { commands, components }) {
       return;
     }
     await run();
+    if (feature?.module) recordModuleRun(feature.module);
   } catch (error) {
+    if (feature?.module) recordModuleError(feature.module, error);
     if (interaction.isAutocomplete()) {
       if (!interaction.responded) await interaction.respond([]).catch(() => {});
       return;
     }
     const message = explain(error);
     if (!message) {
-      const where = interaction.isChatInputCommand() ? `/${interaction.commandName}` : interaction.customId;
+      const where = (interaction.isChatInputCommand() || interaction.isContextMenuCommand()) ? `/${interaction.commandName}` : interaction.customId;
       console.error(`[${feature?.name ?? 'bot'}] ${where} failed in guild ${interaction.guildId}:`, error);
     }
     await fail(interaction, message ?? 'Something went wrong. The error was logged for the bot owner.').catch(() => {});
@@ -188,6 +236,10 @@ async function loadOwners(client) {
 }
 
 export async function startBot() {
+  installConsoleHook();
+  runMigrations();
+  initAdvancedDb();
+
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
@@ -196,6 +248,7 @@ export async function startBot() {
       GatewayIntentBits.GuildExpressions,
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.GuildMessageReactions,
+      GatewayIntentBits.DirectMessages,
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildScheduledEvents,
@@ -212,6 +265,7 @@ export async function startBot() {
   client.owners = new Set();
 
   for (const feature of FEATURES) feature.register?.(client);
+  registerSecretLeakGuard(client);
   startAnalytics(client);
   client.on(Events.InteractionCreate, (interaction) => route(interaction, registry));
   client.on(Events.Error, (error) => console.error('[discord]', error));
@@ -224,6 +278,13 @@ export async function startBot() {
   await loadOwners(client);
   await startAccess(client);
   applyPresence(client);
+  startPresenceRotator(client);
+  startMonitoring(client);
+  startCustomCommandScheduler(client);
+  startJobScheduler(client);
+  startWebhookGateway();
+  startWorkflowsV2EventHooks(client);
+  startBackupScheduler();
   await deployCommands(client, registry.commands).catch((error) => console.error('[bot] Command registration failed:', error));
   for (const guild of client.guilds.cache.values()) {
     const cfg = getGuild(guild.id);

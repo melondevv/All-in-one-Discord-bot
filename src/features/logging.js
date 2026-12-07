@@ -1,6 +1,7 @@
 // Server logs: messages, members, roles, bans and voice, posted to the channels set in the dashboard.
 import { AuditLogEvent, Events, time, TimestampStyles } from 'discord.js';
 import { getGuild } from '../settings.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { embed, theme } from '../theme.js';
 import { truncate } from '../util.js';
 
@@ -46,7 +47,14 @@ export default {
       const t = theme(message.guildId);
       const content = message.content ? truncate(message.content, 1800) : '*Text not available (sent before the bot started, or no text)*';
       const files = message.attachments?.size ? `\n\n**Attachments:** ${message.attachments.map((a) => a.name).join(', ')}` : '';
-      await sendLog(message.guild, 'messages', embed(t, {
+      const custom = renderBotEmbed(message.guildId, 'logging.message_delete', {
+        user: who(message.author),
+        'user.name': message.author?.username ?? 'Unknown user',
+        channel: `${message.channel}`,
+        content: `${content}${files}`,
+        server: message.guild.name,
+      }, { tone: 'error' });
+      await sendLog(message.guild, 'messages', custom?.embed ?? embed(t, {
         tone: 'error',
         author: message.author ? { name: message.author.username, iconURL: message.author.displayAvatarURL() } : undefined,
         text: `${t.e('purge')} **Message deleted** in ${message.channel}\n\n${content}${files}`,
@@ -58,7 +66,16 @@ export default {
       if (!after.guild || after.author?.bot || before.partial || before.content === after.content) return;
       if (ignored(after.guildId, after.channelId)) return;
       const t = theme(after.guildId);
-      await sendLog(after.guild, 'messages', embed(t, {
+      const custom = renderBotEmbed(after.guildId, 'logging.message_edit', {
+        user: who(after.author),
+        'user.name': after.author.username,
+        channel: `${after.channel}`,
+        before: truncate(before.content || '*empty*', 1024),
+        after: truncate(after.content || '*empty*', 1024),
+        url: after.url,
+        server: after.guild.name,
+      }, { tone: 'warning' });
+      await sendLog(after.guild, 'messages', custom?.embed ?? embed(t, {
         tone: 'warning',
         author: { name: after.author.username, iconURL: after.author.displayAvatarURL() },
         text: `${t.e('edit')} **Message edited** in ${after.channel} · [Jump](${after.url})`,
@@ -81,7 +98,15 @@ export default {
     client.on(Events.GuildMemberAdd, async (member) => {
       const t = theme(member.guild.id);
       const ageDays = (Date.now() - member.user.createdTimestamp) / 86_400_000;
-      await sendLog(member.guild, 'members', embed(t, {
+      const custom = renderBotEmbed(member.guild.id, 'logging.member_join', {
+        user: who(member.user),
+        'user.name': member.user.username,
+        'user.id': member.id,
+        member_count: member.guild.memberCount,
+        account_age: `${time(member.user.createdAt, TimestampStyles.RelativeTime)}${ageDays < 7 ? ` ${t.e('warning')} new account` : ''}`,
+        server: member.guild.name,
+      }, { tone: 'success' });
+      await sendLog(member.guild, 'members', custom?.embed ?? embed(t, {
         tone: 'success',
         author: { name: member.user.username, iconURL: member.user.displayAvatarURL() },
         text: `${t.e('join')} ${who(member.user)} **joined** · member #${member.guild.memberCount}`,
@@ -92,7 +117,14 @@ export default {
     client.on(Events.GuildMemberRemove, async (member) => {
       const t = theme(member.guild.id);
       const roles = member.roles?.cache.filter((r) => r.id !== member.guild.id).map((r) => `${r}`) ?? [];
-      await sendLog(member.guild, 'members', embed(t, {
+      const custom = renderBotEmbed(member.guild.id, 'logging.member_leave', {
+        user: who(member.user),
+        'user.name': member.user.username,
+        'user.id': member.id,
+        roles: roles.length ? truncate(roles.join(' '), 1024) : 'None',
+        server: member.guild.name,
+      }, { tone: 'error' });
+      await sendLog(member.guild, 'members', custom?.embed ?? embed(t, {
         tone: 'error',
         author: { name: member.user.username, iconURL: member.user.displayAvatarURL() },
         text: `${t.e('leave')} ${who(member.user)} **left**`,

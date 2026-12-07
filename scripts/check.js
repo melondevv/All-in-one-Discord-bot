@@ -38,8 +38,12 @@ await test('commands build and stay under the Discord limit', () => {
   assert.ok(commands.size > 0 && commands.size <= 100, `${commands.size} commands`);
   for (const { command } of commands.values()) {
     const json = command.data.toJSON();
-    assert.match(json.name, /^[\da-z_-]{1,32}$/);
-    assert.ok(json.description.length >= 1 && json.description.length <= 100, `/${json.name} description length`);
+    if (json.type === 2 || json.type === 3) {
+      assert.ok(typeof json.name === 'string' && json.name.length >= 1 && json.name.length <= 32, `context menu "${json.name}" name length`);
+    } else {
+      assert.match(json.name, /^[\da-z_-]{1,32}$/);
+      assert.ok(json.description.length >= 1 && json.description.length <= 100, `/${json.name} description length`);
+    }
     assert.equal(typeof command.run, 'function', `/${json.name} has run()`);
   }
   console.log(`  ${commands.size} slash commands`);
@@ -1109,6 +1113,8 @@ await test('dashboard: permission editor refuses escalation and locked roles', a
   assert.equal(triState(overwrite([P.ViewChannel | P.SendMessages], []), P.SendMessages), 'allow', 'combined bitfields');
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 
 await test('updater: local excluded files are kept', async () => {
@@ -1124,7 +1130,7 @@ await test('updater: local excluded files are kept', async () => {
 
 const scriptsDir = fileURLToPath(new URL('.', import.meta.url));
 const gameTests = readdirSync(scriptsDir).filter((f) => /^test-game-.+\.js$/.test(f)).sort();
-for (const file of ['test-phase1.js', 'test-phase2.js', 'test-phase3.js', 'test-phase4.js', 'test-phase5.js', 'test-tickets-v2.js', 'test-tickets-v2-ui.js', ...gameTests]) {
+for (const file of ['test-phase1.js', 'test-phase2.js', 'test-phase3.js', 'test-phase4.js', 'test-phase5.js', 'test-tickets-v2.js', 'test-tickets-v2-ui.js', 'test-v15.js', ...gameTests]) {
   const res = spawnSync(process.execPath, [join(scriptsDir, file)], { encoding: 'utf8' });
   if (res.status !== 0) {
     console.error(`FAIL ${file}\n${res.stderr || res.stdout}`);

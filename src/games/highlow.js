@@ -2,7 +2,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { embed, theme } from '../theme.js';
 import { UserError } from '../util.js';
-import { cardText, newDeck } from './cards.js';
+import { cardFace, newDeck } from './cards.js';
 import { getBest, recordBest } from './records.js';
 
 const IDLE_MS = 300_000;
@@ -22,7 +22,7 @@ const draw = (state) => {
 
 function resultText(state) {
   if (state.result === 'wrong') {
-    return `The next card was **${cardText(state.lastCard)}**. You guessed ${state.lastGuess}.`;
+    return `The next card was **${cardFace(state.lastCard)}**. You guessed ${state.lastGuess}.`;
   }
   if (state.result === 'cash') return 'You cashed out.';
   return 'Time ran out. The game is over.';
@@ -34,7 +34,7 @@ function bestLine(state) {
 
 export function gamePayload(state) {
   const t = theme(state.guildId);
-  const lines = [`# ${cardText(state.current)}`, ''];
+  const lines = [`# ${cardFace(state.current)}`, ''];
   if (state.phase === 'done') {
     lines.push(resultText(state), '', `Final streak: **${state.streak}**`);
   } else {

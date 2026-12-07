@@ -17,6 +17,7 @@ import { renderRankCard, renderWelcomeCard } from '../cards.js';
 import { sql } from '../db.js';
 import { clearLogs, getHealth, getLogs } from '../diagnostics.js';
 import { formatEmoji, importGuildEmojis, installApplicationEmojis, SLOTS } from '../emojis.js';
+import { installTiles, isTileName, tileStatus } from '../games/tiles.js';
 import { defaults, getBot, getGuild, guildSchema, MODULES, patchBot, patchGuild, SettingsError } from '../settings.js';
 import { brand, emojiFor, palette } from '../theme.js';
 import {
@@ -44,6 +45,11 @@ import { sendWelcome } from '../features/welcome.js';
 import { validateWorkflows } from '../features/workflows.js';
 import { importMee6Levels } from '../mee6.js';
 import { deleteTranscript, formatTranscriptText, getTranscript, listTranscripts } from '../ticket-store.js';
+import { registerEmbedRoutes } from './embed-routes.js';
+import { registerAdvancedRoutes, registerPublicStatusRoutes } from './advanced-routes.js';
+import { registerPlatformPublicRoutes, registerPlatformRoutes } from './platform-routes.js';
+import { registerV15PublicRoutes, registerV15Routes } from './v15-routes.js';
+import { recordSessionMeta, touchSessionMeta } from '../security-guards.js';
 
 const API = 'https://discord.com/api/v10';
 const SESSION_COOKIE = 'melon_session';
@@ -53,6 +59,8 @@ const PASS_TTL = 30 * 86_400_000;
 const SESSION_TTL = 7 * 86_400_000;
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
 const ICONS_FILE = fileURLToPath(new URL('../icons.js', import.meta.url));
+const EMBED_YAML_FILE = fileURLToPath(new URL('../embed-yaml.js', import.meta.url));
+const TEMPLATE_EXPR_FILE = fileURLToPath(new URL('../template-expr.js', import.meta.url));
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -137,6 +145,7 @@ function guildPayload(guild, access = null) {
       manageGuild: me.permissions.has(P.ManageGuild),
       manageRoles: me.permissions.has(P.ManageRoles),
       manageChannels: me.permissions.has(P.ManageChannels),
+      manageWebhooks: me.permissions.has(P.ManageWebhooks),
       manageExpressions: me.permissions.has(P.ManageGuildExpressions),
       moderate: me.permissions.has([P.BanMembers, P.KickMembers, P.ModerateMembers]),
     },
@@ -206,6 +215,13 @@ export function startDashboard(client) {
     if (!wait) return next();
     return res.status(429).set({ 'Retry-After': String(wait), 'Cache-Control': 'no-store' }).type('text/plain').send('Too many requests');
   });
+
+  // Public status pages, ingest hooks, theme stylesheet, branding assets, and public appeals
+  // are mounted before the hidden gate while keeping all dashboard routes dark without a pass/session.
+  registerPublicStatusRoutes(app, { client, publicDir: PUBLIC_DIR });
+  const maintenanceGate = registerPlatformPublicRoutes(app, { client });
+  registerV15PublicRoutes(app, { client });
+
   app.use((req, res, next) => {
     if (req.path === '/healthz') {
       // Tunnel traffic also arrives from this machine, but carries the visitor's address in a header.
@@ -288,12 +304,16 @@ export function startDashboard(client) {
     }
 
     const token = randomBytes(32).toString('base64url');
+    const sessionHash = sha256(token);
     sql('INSERT INTO sessions (id, user, guilds, expires_at) VALUES (?, ?, ?, ?)').run(
-      sha256(token),
+      sessionHash,
       JSON.stringify({ id: user.id, username: user.username, name: user.global_name ?? user.username, avatar: user.avatar }),
       JSON.stringify(accessible),
       Date.now() + SESSION_TTL,
     );
+    try {
+      recordSessionMeta(sessionHash, { userId: user.id, ip: clientAddress(req), userAgent: req.get('user-agent') || '' });
+    } catch {}
     res.append('Set-Cookie', cookie(SESSION_COOKIE, token, SESSION_TTL));
     return res.redirect(next);
   });
@@ -329,11 +349,15 @@ export function startDashboard(client) {
       if (!req.is('application/json')) return res.status(415).json({ error: 'Send JSON.' });
     }
     const token = readCookies(req)[SESSION_COOKIE];
-    const row = token && sql('SELECT * FROM sessions WHERE id = ?').get(sha256(token));
+    const sessionHash = token ? sha256(token) : null;
+    const row = sessionHash && sql('SELECT * FROM sessions WHERE id = ?').get(sessionHash);
     if (!row || row.expires_at < Date.now()) return res.status(401).json({ error: 'Please sign in again.' });
+    req.sessionHash = sessionHash;
+    try { touchSessionMeta(sessionHash); } catch {}
     req.user = JSON.parse(row.user);
     req.userGuilds = JSON.parse(row.guilds);
     req.isOwner = client.owners.has(req.user.id);
+    if (maintenanceGate) return maintenanceGate(req, res, next);
     return next();
   });
 
@@ -382,7 +406,7 @@ export function startDashboard(client) {
   async function applicationEmojis() {
     if (Date.now() - appEmojis.at > 60_000) {
       const fetched = await client.application.emojis.fetch().catch(() => null);
-      appEmojis = { at: Date.now(), list: fetched ? fetched.map((e) => ({ id: e.id, name: e.name, url: e.imageURL({ size: 64 }), code: formatEmoji(e) })) : appEmojis.list };
+      appEmojis = { at: Date.now(), list: fetched ? fetched.filter((e) => !isTileName(e.name)).map((e) => ({ id: e.id, name: e.name, url: e.imageURL({ size: 64 }), code: formatEmoji(e) })) : appEmojis.list };
     }
     return appEmojis.list;
   }
@@ -401,6 +425,7 @@ export function startDashboard(client) {
       botPalette: palette(null),
       botEmojis: Object.fromEntries(Object.keys(SLOTS).map((key) => [key, emojiFor(null, key)])),
       appEmojis: await applicationEmojis(),
+      gameEmojis: req.isOwner ? tileStatus() : null,
       twitchConfigured: twitchConfigured(),
       update: upd?.lastCheck?.available && upd.lastCheck.latest
         ? { current: upd.current.label, latest: upd.lastCheck.latest.label, title: upd.lastCheck.latest.title }
@@ -560,33 +585,12 @@ export function startDashboard(client) {
     res.json(result);
   });
 
-  api.get('/guilds/:guildId/embeds', (req, res) => {
-    res.json({ templates: listTemplates(req.guild.id), sent: listSentEmbeds(req.guild.id) });
-  });
-
-  api.post('/guilds/:guildId/embeds/templates', (req, res) => {
-    const template = saveTemplate(req.guild.id, req.body ?? {});
-    res.json({ template, templates: listTemplates(req.guild.id) });
-  });
-
-  api.delete('/guilds/:guildId/embeds/templates/:id', (req, res) => {
-    deleteTemplate(req.guild.id, req.params.id);
-    res.json({ deleted: true, templates: listTemplates(req.guild.id) });
-  });
-
-  api.post('/guilds/:guildId/embeds/send', async (req, res) => {
-    const { channelId, payload, label } = req.body ?? {};
-    const sent = await sendEmbed(req.guild, channelId, payload, label);
-    recordAudit(req.guild.id, req.user, 'embeds', `Sent embed "${sent.label}" to #${req.guild.channels.cache.get(channelId)?.name ?? channelId}`);
-    res.json({ sent, sentList: listSentEmbeds(req.guild.id) });
-  });
-
-  api.post('/guilds/:guildId/embeds/edit', async (req, res) => {
-    const { channelId, messageId, payload } = req.body ?? {};
-    const edited = await editSentEmbed(req.guild, { channelId, messageId }, payload);
-    recordAudit(req.guild.id, req.user, 'embeds', `Edited embed message ${messageId}`);
-    res.json({ edited, sent: listSentEmbeds(req.guild.id) });
-  });
+  // Embed Studio, Webhooks, Bot Embeds, Verification, Applications, Members, Punishments, Approvals,
+  // Monitoring, Customization Studio, Layout/Widgets, Responses, Module Studio, Accountability, Control Center & v1.5 Platform
+  registerEmbedRoutes(api, { recordAudit, guildPayload });
+  registerAdvancedRoutes(api, { recordAudit, dashboardBaseUrl: base });
+  registerPlatformRoutes(api, { client, recordAudit, ownerOnly });
+  registerV15Routes(api, { client, recordAudit });
 
   // ---- Phase 3: Live PNG Card Previews --------------------------------------------------------
   const hexOr = (value, fallback) => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback);
@@ -906,6 +910,13 @@ export function startDashboard(client) {
     }
   });
 
+  // The game emojis upload in the background; the dashboard polls the status.
+  api.get('/bot/game-emojis', ownerOnly, (req, res) => res.json(tileStatus()));
+  api.post('/bot/game-emojis/install', ownerOnly, (req, res) => {
+    installTiles(client);
+    res.json(tileStatus());
+  });
+
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
 
   // Turns known problems into a readable message for the dashboard.
@@ -927,6 +938,8 @@ export function startDashboard(client) {
     res.set({ 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' }).send(sanitizeCss(getBot().dashboard.css));
   });
   app.get('/icons.js', (req, res) => res.type('text/javascript').sendFile(ICONS_FILE));
+  app.get('/embed-yaml.js', (req, res) => res.type('text/javascript').sendFile(EMBED_YAML_FILE));
+  app.get('/template-expr.js', (req, res) => res.type('text/javascript').sendFile(TEMPLATE_EXPR_FILE));
   // The browser checks every file again (a quick 304 when unchanged). The file names stay the same
   // across updates, so a long cache would keep running the old dashboard after an update.
   app.use(express.static(PUBLIC_DIR, { index: false, setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));

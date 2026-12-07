@@ -7,7 +7,7 @@
     "exported_at": "2026-12-04T00:00:00+00:00",
     "name": "Melon Discord Bot",
     "author": "melondev.shop",
-    "description": "Melon: an open-source all-in-one Discord bot with moderation, music, leveling, tickets and a web dashboard. Fill in the Startup page, start the server, and read the console. https://github.com/jagvijayt-bot/All-in-one-Discord-bot",
+    "description": "Melon: an open-source all-in-one Discord bot with moderation, music, leveling, tickets and a web dashboard. Fill in the Startup page, start the server, and read the console. https://github.com/melondevv/All-in-one-Discord-bot",
     "features": null,
     "docker_images": {
         "Node.js 22": "ghcr.io/parkervcp/yolks:nodejs_22",
@@ -23,7 +23,7 @@
     },
     "scripts": {
         "installation": {
-            "script": "#!/bin/bash\n# Installs Melon from GitHub. Your .env file and data folder are kept when you reinstall.\napt-get update -y && apt-get install -y git ca-certificates\nrm -rf /tmp/melon\ngit clone --branch \"${GIT_BRANCH:-main}\" https://github.com/jagvijayt-bot/All-in-one-Discord-bot.git /tmp/melon\ncp -a /tmp/melon/. /mnt/server/\ncd /mnt/server\nnpm install --omit=dev --no-audit --no-fund\necho \"Melon is installed. Fill in the Startup page, then start the server.\"",
+            "script": "#!/bin/bash\n# Installs Melon from GitHub. Your .env file and data folder are kept when you reinstall.\napt-get update -y && apt-get install -y git ca-certificates\nrm -rf /tmp/melon\ngit clone --branch \"${GIT_BRANCH:-main}\" https://github.com/melondevv/All-in-one-Discord-bot.git /tmp/melon\ncp -a /tmp/melon/. /mnt/server/\ncd /mnt/server\nnpm install --omit=dev --no-audit --no-fund\necho \"Melon is installed. Fill in the Startup page, then start the server.\"",
             "container": "node:22-bookworm-slim",
             "entrypoint": "bash"
         }

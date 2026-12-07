@@ -1,6 +1,7 @@
 // Starboard: highlights messages that collect enough star reactions in a dedicated channel.
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, PermissionFlagsBits as P } from 'discord.js';
 import { sql } from '../db.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { getGuild, moduleOn } from '../settings.js';
 import { embed, theme } from '../theme.js';
 import { truncate } from '../util.js';
@@ -136,13 +137,21 @@ export function buildStarboardPayload(message, count, settings) {
   if (text) text = truncate(text, 2000);
 
   const channelName = message.channel?.name ?? 'channel';
-  const card = embed(t, {
+  const custom = renderBotEmbed(guildId, 'starboard.post', {
+    user: message.author ? `<@${message.author.id}>` : authorName,
+    'user.name': authorName,
+    channel: `<#${message.channelId}>`,
+    content: text || '',
+    stars: count,
+    server: message.guild?.name ?? '',
+  }, { tone: 'warning' });
+  const card = custom?.embed ?? embed(t, {
     tone: 'warning',
     author: authorIcon ? { name: authorName, iconURL: authorIcon } : { name: authorName },
     text: text || undefined,
     image: imageUrl || undefined,
   }).setFooter({ text: `#${channelName}` });
-  if (message.createdTimestamp) card.setTimestamp(message.createdTimestamp);
+  if (!custom && message.createdTimestamp) card.setTimestamp(message.createdTimestamp);
 
   const jumpUrl = message.url ?? `https://discord.com/channels/${guildId}/${message.channelId}/${message.id}`;
   const row = new ActionRowBuilder().addComponents(

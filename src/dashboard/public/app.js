@@ -1,6 +1,8 @@
 // The dashboard: sign-in, server list, server pages and bot settings. Plain ES modules, no build.
 import { alert, append, button, clone, discord, fid, getPath, h, icon, number, same, setPath } from '/ui.js';
-import { BOT_PAGE, GROUPS, SECTIONS } from '/sections.js';
+import { BOT_PAGE, CONTROL_CENTER_PAGE, GROUPS, SECTIONS } from '/sections.js';
+import { initCommandPalette } from '/pages/doctor-tools.js';
+import { enter, glide, idsIn, leave, morph, postMessages, refocus, reveal, revealNew, rollNumbers, settleControls } from '/motion.js';
 
 const root = document.getElementById('app');
 const BY_KEY = new Map(SECTIONS.map((s) => [s.key, s]));
@@ -52,7 +54,7 @@ async function api(path, { method = 'GET', body } = {}) {
 
 const credit = () => h('p', { class: 'credit' },
   h('img', { src: '/melon.svg', alt: '', width: 16, height: 16 }),
-  h('span', null, 'Built on ', h('a', { href: 'https://github.com/jagvijayt-bot/All-in-one-Discord-bot', target: '_blank', rel: 'noopener' }, 'Melon'), ' by ', h('a', { href: 'https://melondev.shop', target: '_blank', rel: 'noopener' }, 'melondev.shop')));
+  h('span', null, 'Built on ', h('a', { href: 'https://github.com/melondevv/All-in-one-Discord-bot', target: '_blank', rel: 'noopener' }, 'Melon'), ' by ', h('a', { href: 'https://melondev.shop', target: '_blank', rel: 'noopener' }, 'melondev.shop')));
 
 function signIn() {
   state.ticket += 1;
@@ -139,9 +141,12 @@ function renderRail() {
     state.me.bot.invite && h('a', { class: 'rail-item rail-add', href: state.me.bot.invite, target: '_blank', rel: 'noopener', title: 'Add the bot to a server', 'aria-label': 'Add the bot to a server (opens Discord)' },
       h('span', { class: 'rail-icon' }, icon('plus'))),
     h('span', { class: 'rail-fill' }),
+    state.me.owner && h('a', { class: 'rail-item', href: '/control', title: 'Control Center', 'aria-label': 'Control Center', 'aria-current': state.path === '/control' ? 'page' : null },
+      h('span', { class: 'rail-icon' }, icon('terminal'))),
     state.me.owner && h('a', { class: 'rail-item', href: '/bot', title: 'Bot settings', 'aria-label': 'Bot settings', 'aria-current': state.path === '/bot' ? 'page' : null },
       h('span', { class: 'rail-icon' }, icon('settings'))),
   );
+  glide('rail', el.rail, el.rail.querySelector('.rail-item[aria-current]'));
 }
 
 const navLink = (href, iconName, label, badge) => h('a', { class: 'nav-link', href, 'aria-current': href === state.path ? 'page' : null },
@@ -209,6 +214,7 @@ function renderSide(kind) {
       button(null, { kind: 'ghost', icon: 'log-out', aria: 'Sign out', title: 'Sign out', onclick: signOut })),
     credit()));
   el.side.querySelector('.side-nav').scrollTop = keepScroll;
+  glide(`nav:${kind}`, el.side.querySelector('.side-nav'), el.side.querySelector('.nav-link[aria-current="page"]'));
 }
 
 async function signOut() {
@@ -227,9 +233,10 @@ function toast(message, tone = 'info', iconName) {
   const node = h('div', { class: `toast toast-${tone}` },
     icon(name, `icon${name === 'loader-circle' ? ' spin' : ''}`),
     h('p', null, message),
-    button(null, { kind: 'ghost', small: true, icon: 'x', aria: 'Dismiss', onclick: () => node.remove() }));
-  el.toasts.replaceChildren(node);
-  if (tone !== 'error' && name !== 'loader-circle') toastTimer = setTimeout(() => node.remove(), 6000);
+    button(null, { kind: 'ghost', small: true, icon: 'x', aria: 'Dismiss', onclick: () => leave(node) }));
+  for (const old of el.toasts.children) leave(old);
+  el.toasts.append(node);
+  if (tone !== 'error' && name !== 'loader-circle') toastTimer = setTimeout(() => leave(node), 6000);
 }
 
 const dirty = () => Boolean(state.store) && !same(state.store.saved, state.store.draft);
@@ -245,7 +252,7 @@ function savebar() {
 function updateBar() {
   if (!el.bar?.isConnected) return;
   const changed = dirty();
-  el.bar.hidden = !changed && !state.barError && !state.savedFlash;
+  reveal(el.bar, changed || Boolean(state.barError) || state.savedFlash);
   el.bar.classList.toggle('is-error', Boolean(state.barError));
   el.bar.classList.toggle('is-saved', !changed && state.savedFlash);
   let message = 'You have unsaved changes.';
@@ -253,7 +260,10 @@ function updateBar() {
   if (state.barError) [message, iconName] = [state.barError, 'triangle-alert'];
   else if (!changed && state.savedFlash) [message, iconName] = ['Saved. The bot uses the new settings now.', 'check'];
   else if (state.nudged) [message, iconName] = ['Save or reset your changes before you leave this page.', 'hand'];
-  el.barText.replaceChildren(icon(iconName), h('span', null, message));
+  if (el.barText.textContent !== message) {
+    el.barText.replaceChildren(icon(iconName), h('span', null, message));
+    if (!el.bar.hidden) morph(el.barText);
+  }
   el.barReset.hidden = !changed;
   el.barSave.hidden = !changed;
   el.barSave.disabled = state.busy;
@@ -324,7 +334,7 @@ async function save() {
 function createCtx(page) {
   const { me, store } = state;
   const data = state.guild?.data ?? null;
-  const isBot = page === BOT_PAGE;
+  const isBot = page === BOT_PAGE || page === CONTROL_CENTER_PAGE || Boolean(page.ownerOnly);
   const isManager = isBot ? true : Boolean(data?.access?.manager ?? true);
   const readOnly = isBot ? false : !canEditPage(page.key);
   const channels = new Map(data?.channels.map((c) => [c.id, c.name]));
@@ -338,6 +348,8 @@ function createCtx(page) {
     readOnly,
     canView: canViewPage,
     canEdit: canEditPage,
+    api,
+    request: (path, opts) => api(isBot ? path : `/guilds/${data.guild.id}${path}`, opts),
     get: (path) => getPath(state.store.draft, path),
     set(path, value, { refresh = false, focus } = {}) {
       if (readOnly) return;
@@ -418,11 +430,14 @@ function paintPreview() {
   append(view.stage, loose ? [discord(items)] : items);
 }
 
-function paint({ focus } = {}) {
+function paint({ focus, mounting = false } = {}) {
   const { view } = state;
   if (!view) return;
   const active = focus ?? document.activeElement?.id;
   const scroll = el.main.scrollTop;
+  const container = view.page.render ? view.body : view.form;
+  const before = mounting ? new Set() : idsIn(container);
+  const preview = view.stage?.innerHTML;
   view.head.replaceChildren();
   append(view.head, pageHead(view.page, view.ctx));
   if (view.page.render) {
@@ -437,6 +452,10 @@ function paint({ focus } = {}) {
   }
   updateBar();
   el.main.scrollTop = scroll;
+  settleControls(el.main);
+  rollNumbers(el.main, mounting);
+  revealNew(container, before);
+  if (!mounting && view.stage && view.stage.innerHTML !== preview) refocus(view.stage);
   const target = active && document.getElementById(active);
   if (target) {
     target.focus({ preventScroll: true });
@@ -463,14 +482,28 @@ function mountPage(page) {
       stage));
   state.view = { page, ctx, head, form, stage, body };
   el.main.replaceChildren(h('div', { class: 'page' }, head, body, page.extra?.(ctx)), !ctx.readOnly && savebar());
-  paint({ focus: null });
+  paint({ focus: null, mounting: true });
   el.main.scrollTop = 0;
+  const blocks = form ? form.children : body.children.length === 1 ? body.firstElementChild.children : body.children;
+  enter([...head.children, ...blocks].slice(0, 8));
+  if (stage) {
+    enter([stage.parentElement.firstElementChild], { delay: 60 });
+    postMessages(stage);
+  }
   el.title.textContent = ctx.data?.guild.name ?? page.label;
 }
 
+// A skeleton of the page shape. It fades in only after a short wait, so fast loads never flash it.
 function loading() {
   state.view = null;
-  el.main.replaceChildren(h('div', { class: 'page page-loading' }, icon('loader-circle', 'icon spin'), h('span', null, 'Loading…')));
+  const bar = (cls) => h('span', { class: `skel ${cls}` });
+  const block = (rows) => h('div', { class: 'skel-group' }, bar('skel-title'), Array.from({ length: rows }, () => h('div', { class: 'skel-row' }, bar('skel-line'), bar('skel-control'))));
+  el.main.replaceChildren(h('div', { class: 'page page-skeleton', 'aria-busy': 'true' },
+    h('p', { class: 'visually-hidden', role: 'status' }, 'Loading…'),
+    h('div', { class: 'skel-head', 'aria-hidden': 'true' }, bar('skel-icon'), bar('skel-heading')),
+    h('div', { class: 'page-grid', 'aria-hidden': 'true' },
+      h('div', { class: 'form' }, block(3), block(2)),
+      h('div', { class: 'skel-stage' }, bar('skel-title'), h('div', { class: 'skel-dc' }, h('div', { class: 'skel-msg' }, bar('skel-avatar'), h('div', { class: 'skel-lines' }, bar('skel-line'), bar('skel-line skel-short'))))))));
 }
 
 function problem(message, ...actions) {
@@ -506,6 +539,8 @@ function homePage() {
           : g.invite && h('a', { class: 'btn btn-primary', href: g.invite, target: '_blank', rel: 'noopener', 'aria-label': `Add the bot to ${g.name} (opens Discord)` }, icon('plus'), h('span', null, 'Add bot')))))
       : h('p', { class: 'empty' }, "You don't have access to any servers yet. You need the Manage Server permission or a staff dashboard role in a server."),
     h('p', { class: 'fine' }, 'Just added the bot? Reload this page. Missing a server? Sign out and back in to refresh the list.')));
+  const page = el.main.firstElementChild;
+  enter([...page.querySelector('.page-head').children, page.querySelector('.home-banner'), ...page.querySelectorAll('.server-row'), page.querySelector('.empty')], { max: 8 });
 }
 
 async function serverPage(id, key) {
@@ -566,11 +601,22 @@ async function botPage() {
   document.title = `Bot settings · ${dashName()}`;
 }
 
+function controlPage() {
+  state.ticket += 1;
+  state.guild = null;
+  state.store = null;
+  renderRail();
+  renderSide('bot');
+  mountPage(CONTROL_CENTER_PAGE);
+  document.title = `Control Center · ${dashName()}`;
+}
+
 function route() {
   state.path = location.pathname;
   el.layout.classList.remove('nav-open');
-  const match = /^\/servers\/(\d{17,20})(?:\/([a-z]+))?\/?$/.exec(state.path);
+  const match = /^\/servers\/(\d{17,20})(?:\/([a-z0-9-]+))?\/?$/.exec(state.path);
   if (match) return serverPage(match[1], match[2] ?? 'overview');
+  if (state.path === '/control' && state.me.owner) return controlPage();
   if (state.path === '/bot' && state.me.owner) return botPage();
   if (state.path !== '/') history.replaceState(null, '', '/');
   state.path = '/';
@@ -631,6 +677,17 @@ async function boot() {
   }
   applyBrand();
   shell();
+  initCommandPalette({
+    getGuildId: () => state.guild?.id ?? state.guilds.find((g) => g.hasBot)?.id ?? null,
+    getPages: () => [
+      ...SECTIONS.filter((s) => canViewPage(s.key)),
+      ...(state.me?.owner ? [
+        { key: 'control', label: 'Control Center', icon: 'terminal', group: 'Owner', href: '/control' },
+        { key: 'bot', label: 'Bot settings', icon: 'settings', group: 'Owner', href: '/bot' },
+      ] : []),
+    ],
+    navigate: (path) => go(path),
+  });
   route();
 }
 

@@ -1,7 +1,8 @@
 // Button games: challenge another member to tic-tac-toe or Connect four and play on the message.
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { embed, note, reply, theme } from '../theme.js';
 import { UserError } from '../util.js';
+import { connectMove, levelOption, normalizeLevel, tttMove } from '../games/ai.js';
 import hangman from '../games/hangman.js';
 import wordle from '../games/wordle.js';
 import minesweeper from '../games/minesweeper.js';
@@ -11,10 +12,13 @@ import battleship from '../games/battleship.js';
 import blackjack from '../games/blackjack.js';
 import highlow from '../games/highlow.js';
 import scramble from '../games/scramble.js';
+import werewolf from '../games/werewolf.js';
+import imposter from '../games/imposter.js';
+import { loadTiles } from '../games/tiles.js';
 
 // Games in src/games each export { key, description, options?(subcommand), start(interaction),
 // components: { prefix: handler }, register?(client) }. Their key is the /game subcommand.
-const MORE = [wordle, hangman, scramble, minesweeper, g2048, memory, battleship, blackjack, highlow];
+const MORE = [wordle, hangman, scramble, minesweeper, g2048, memory, battleship, blackjack, highlow, werewolf, imposter];
 
 // How long the opponent has to accept, and each player has for a move.
 const MOVE_MS = 120_000;
@@ -84,6 +88,7 @@ function statusText(state) {
   const [first, second] = state.players;
   const marks = state.kind === 'tictactoe' ? ['X', 'O'] : ['🔴', '🟡'];
   const header = `${marks[0]} <@${first}> · ${marks[1]} <@${second}>`;
+  const botLine = state.botId ? `\nPlaying against <@${state.botId}> on ${state.level}.` : '';
   let status;
   if (state.phase === 'done') {
     if (state.outcome?.draw) status = "It's a draw. Nobody wins.";
@@ -93,7 +98,7 @@ function statusText(state) {
     status = `<@${state.players[state.turn]}>'s turn. You have 2 minutes.`;
   }
   const board = state.kind === 'connect4' ? `\n\n${boardText(state.board)}` : '';
-  return `${header}\n${status}${board}`;
+  return `${header}${botLine}\n${status}${board}`;
 }
 
 function tttRows(state, done) {
@@ -154,14 +159,17 @@ function challengePayload(state) {
 }
 
 // Re-arms the timeout: the opponent has 2 minutes to accept, then each player 2 minutes per move.
+// A bot never runs out of time; its move happens straight away.
 function arm(state) {
   clearTimeout(state.timer);
+  if (state.botId && state.players[state.turn] === state.botId) return;
   state.timer = setTimeout(() => expire(state), MOVE_MS);
   state.timer.unref?.();
 }
 
 function expire(state) {
   if (games.get(state.messageId) !== state) return;
+  if (state.phase === 'playing' && state.botId && state.players[state.turn] === state.botId) return;
   games.delete(state.messageId);
   const wasPending = state.phase === 'pending';
   state.phase = 'done';
@@ -194,20 +202,85 @@ function finish(state, outcome) {
   state.outcome = outcome;
 }
 
+function botMove(state) {
+  const mark = state.turn + 1;
+  if (state.kind === 'tictactoe') {
+    const index = tttMove(state.board, mark, state.level);
+    if (index !== null) state.board[index] = mark;
+    return tttResult(state.board);
+  }
+  const column = connectMove(state.board, mark, state.level);
+  if (column !== null) {
+    const next = connectDrop(state.board, column, mark);
+    if (next) state.board = next;
+  }
+  return connectResult(state.board);
+}
+
 async function afterMove(interaction, state, outcome) {
   if (outcome.winner || outcome.draw) finish(state, outcome);
   else {
     state.turn = 1 - state.turn;
-    arm(state);
+    // The bot replies at once, so the same update shows both moves.
+    if (state.botId && state.players[state.turn] === state.botId) {
+      const botOutcome = botMove(state);
+      if (botOutcome.winner || botOutcome.draw) finish(state, botOutcome);
+      else state.turn = 1 - state.turn;
+    }
+    if (state.phase !== 'done') arm(state);
   }
   await interaction.update(boardPayload(state));
 }
 
 async function start(interaction, kind) {
-  const opponent = interaction.options.getUser('opponent', true);
-  if (opponent.id === interaction.user.id) throw new UserError("You can't play against yourself.");
-  if (opponent.bot) throw new UserError('Pick a real person to play against.');
+  const opponent = interaction.options.getUser('opponent', false);
+  const level = normalizeLevel(interaction.options.getString?.('level'));
+  const botId = interaction.client?.user?.id ?? null;
+  const vsBot = !opponent || opponent.id === botId;
+
+  if (!vsBot) {
+    if (opponent.id === interaction.user.id) throw new UserError("You can't play against yourself.");
+    if (opponent.bot) throw new UserError('Pick a real person to play against.');
+  }
   if (!interaction.channel?.isTextBased()) throw new UserError('Play this in a regular text channel.');
+
+  if (vsBot) {
+    if (!botId) throw new UserError('The bot is not ready. Try again in a moment.');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+    const state = {
+      kind,
+      guildId: interaction.guildId,
+      channelId: interaction.channelId,
+      players: [interaction.user.id, botId],
+      botId,
+      level,
+      turn: 0,
+      phase: 'playing',
+      board: kind === 'tictactoe' ? emptyTttBoard() : emptyConnectBoard(),
+      messageId: null,
+      message: null,
+      timer: null,
+      reason: null,
+      loser: undefined,
+      outcome: null,
+    };
+    // The game is keyed by the message, so the message has to exist before its buttons are built.
+    const message = await interaction.channel.send({ content: '', allowedMentions: { parse: [] } });
+    state.messageId = message.id;
+    state.message = message;
+    games.set(message.id, state);
+    await message.edit(boardPayload(state));
+    arm(state);
+
+    const t = theme(interaction.guildId);
+    await reply(interaction, {
+      embeds: [note(t, 'dice', `Game started against <@${botId}> on ${level}.`)],
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   const state = {
@@ -215,6 +288,8 @@ async function start(interaction, kind) {
     guildId: interaction.guildId,
     channelId: interaction.channelId,
     players: [interaction.user.id, opponent.id],
+    botId: null,
+    level,
     turn: 0,
     phase: 'pending',
     board: kind === 'tictactoe' ? emptyTttBoard() : emptyConnectBoard(),
@@ -294,9 +369,11 @@ const game = {
     .setName('game')
     .setDescription('Play a game')
     .addSubcommand((s) => s.setName('tictactoe').setDescription('Play tic-tac-toe')
-      .addUserOption((o) => o.setName('opponent').setDescription('Who you want to play').setRequired(true)))
+      .addUserOption((o) => o.setName('opponent').setDescription('Who you want to play (leave blank to play the bot)').setRequired(false))
+      .addStringOption(levelOption))
     .addSubcommand((s) => s.setName('connect4').setDescription('Play Connect four')
-      .addUserOption((o) => o.setName('opponent').setDescription('Who you want to play').setRequired(true))),
+      .addUserOption((o) => o.setName('opponent').setDescription('Who you want to play (leave blank to play the bot)').setRequired(false))
+      .addStringOption(levelOption)),
   async run(interaction) {
     const sub = interaction.options.getSubcommand();
     const more = MORE.find((g) => g.key === sub);
@@ -313,5 +390,9 @@ export default {
   components: Object.assign({ game: onGame }, ...MORE.map((g) => g.components)),
   register(client) {
     for (const g of MORE) g.register?.(client);
+    // The game emojis (letter tiles, cards) are app emojis; look up the installed ones once.
+    client.once(Events.ClientReady, () => {
+      loadTiles(client).catch((error) => console.error('[games] Could not load the game emojis:', error.message));
+    });
   },
 };

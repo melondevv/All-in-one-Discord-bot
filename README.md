@@ -28,8 +28,11 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Counting channel:** members count up one number at a time in a chosen channel. Non-number messages are deleted, the same person cannot count twice in a row, correct and wrong numbers get ✅/❌ reactions, high scores are tracked across restarts, and edits or deletions of the current last number are announced.
 - **Button games:** everything is played on the message with buttons.
   - Against another member: `/game tictactoe`, `/game connect4`, `/game battleship` (each player sets up a fleet in a private view) and `/game memory` with an opponent. The other member has 2 minutes to accept, and each turn has a 2-minute limit.
+  - Against the bot: leave out the opponent in `/game tictactoe`, `/game connect4` and `/game battleship`, or pick the bot as the opponent in `/game memory`. The `level` option sets easy, medium or hard. On hard, the bot never loses at tic-tac-toe.
   - On your own: `/game minesweeper`, `/game 2048`, `/game blackjack` against the bot as dealer, `/game highlow` and `/game memory`. Best scores and streaks are saved.
   - `/game hangman`: everyone in the channel guesses letters together.
+  - `/game werewolf`: a party game for 5 to 12 people. Everyone gets a secret role (werewolf, seer, doctor or villager), makes night picks in private menus, and votes someone out each day.
+  - `/game imposter`: 3 to 10 people get the same secret word, except the imposter, who only knows the category. Players give one-word clues and vote. A caught imposter can still win by guessing the word.
   - `/game wordle`: one daily word per server. Your board is private, so nobody gets spoilers, and you can share your result squares. Streaks and a leaderboard are kept.
   - **Word scramble:** pick a channel on the dashboard and the bot posts scrambled words there now and then. The first member to type the word wins XP. Rounds only start when the channel has been active. `/game scramble` starts a round just for fun, with no XP.
 - **Server stats channels:** locked voice channels in a "Server stats" category showing members, humans, bots, boosts, channels and roles with customizable `{count}` templates. Updated every 10 minutes only when a count changes, and created or removed from the dashboard.
@@ -43,9 +46,18 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Private by default:** list your server IDs in `ALLOWED_GUILDS` and the bot leaves any other server right away. See [Keep it private](#keep-it-private).
 - **Auto responses, suggestions, reminders, AFK, and small games.**
 - **Emoji pack:** the bot draws its own icon set in your colors and uploads it as custom emojis, either to the bot itself (works in every server) or to one server.
+- **Embed Studio & Webhooks (v1.5.0):** visual multi-embed editor (up to 10 embeds, fields, buttons, templates, presets, undo/redo, live Discord preview), two-way YAML editor with syntax highlighting and line/column validation, rate-limit-safe channel Embed Scanner, token-safe Webhook manager, and live in-place customization of built-in bot embeds & `/verify` panels.
+- **Customization Studio, Theme Engine & White-Label Branding (v1.5.0):** global/server/role/user customization scopes with auto-drafts, undo/redo, version history, publish/discard, JSON/YAML import/export, 15 built-in theme presets, 20+ HEX/RGB color tokens, typography/radius/glass/motion controls, white-label dashboard branding & domain diagnostics, customizable dashboard layout with 19 modular widgets, and Universal Bot Response Editor with strict placeholder validation.
+- **Module Studio & Visual Command Builder (v1.5.0):** modular resource controls to enable/disable entire systems and background tasks, dependency warnings, per-command cooldowns/renames/permissions, and a no-code visual slash command builder with typed arguments and validated actions.
+- **Self-Hosting Control Center & 10-Scope Backups (v1.5.0):** owner-only live OS/RAM/DB/Discord overview, secret-redacted live logs, visual + YAML runtime config, maintenance mode, safe supervised restarts, numbered SQLite migrations, and checksum-verified 10-scope backup/restore & migration wizard.
+- **Applications, Member Directory & Custom Moderation (v1.5.0):** unlimited application forms with drafts, staff review queue, auto-role grants, and CSV/JSON exports; paginated Member Directory & unified Member Profiles; custom punishment presets, right-click `Punish` context menu, multi-approval Ban Request workflow, native Discord case capture, and deterministic Staff Accountability with abuse rules & review cases.
+- **Server Status Monitoring & Public Status Pages (v1.5.0):** real-time HTTP/HTTPS/REST, Minecraft Java/Bedrock, VPS/agent, TCP, ICMP, DNS, TLS/SSL, Heartbeat, and Pterodactyl checks with SSRF protection, encrypted secrets, incident tracking, live auto-updating Discord status embeds, and public status pages.
+- **Support, Melon Shield & Server Tools (v1.5.0):** Unified Support Inbox (Tickets, Modmail DM bridge, `Report Message`/`Report User`, Ban Appeals), Melon Shield (deterministic Raid Shield, Anti-Nuke, Server Structure Snapshots with diff & restore, Role Persistence, Exact-Restore `/lockdown`), Server Doctor & Permission Simulator, Secret Leak Guard, tamper-evident audit hash chain, Media Evidence Vault, signed Incoming/Outgoing Webhook Gateway, Workflows v2 dry-run simulator, Birthdays/Badges/Forum `/solved`, and global `Ctrl+K` Command Palette.
 - **Dashboard:** every setting, with a live preview of the exact messages the bot will send.
 
-There are 54 slash commands in total, listed under [Commands](#commands).
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the **Melon 2.0 – 5.0 Roadmap** and [docs/README.md](docs/README.md) for the documentation index.
+
+There are over 65 slash and context-menu commands in total, listed under [Commands](#commands).
 
 ## What you need
 
@@ -98,7 +110,7 @@ The dashboard is a website served by the bot. Its address, `DASHBOARD_URL`, is w
 On your own computer or a VPS:
 
 ```bash
-git clone https://github.com/jagvijayt-bot/All-in-one-Discord-bot.git
+git clone https://github.com/melondevv/All-in-one-Discord-bot.git
 cd All-in-one-Discord-bot
 npm install
 cp .env.example .env
@@ -151,7 +163,7 @@ The bot runs until you close the terminal. On a VPS, keep it running with a proc
 On a VPS with Docker installed:
 
 ```bash
-git clone https://github.com/jagvijayt-bot/All-in-one-Discord-bot.git
+git clone https://github.com/melondevv/All-in-one-Discord-bot.git
 cd All-in-one-Discord-bot
 cp .env.example .env
 ```
@@ -278,6 +290,7 @@ YouTube sometimes blocks servers. If YouTube songs stop playing, update the YouT
   - The status. Bot owners can override every one of these live from **Bot settings** in the dashboard.
 - **Emojis:** the bot uses plain emojis until you install the emoji pack:
   - **Bot settings › Emoji pack** uploads the icon set in your colors as app emojis that work in every server.
+  - **Bot settings › Game emojis** uploads 141 app emojis for the games: Wordle letter tiles, playing cards and Minesweeper numbers. They upload in the background and stay out of the emoji pickers.
   - Server admins can import their own copy in their colors from **Appearance**, or with `/emoji pack`.
   - Any single emoji can be swapped for any other.
 - **Per server:** admins pick their own colors and emojis on the **Appearance** page.
@@ -295,10 +308,11 @@ The line "Built on Melon by melondev.shop" stays in `/botinfo` and the dashboard
 | Tickets | `/ticket panel` `/ticket claim` `/ticket unclaim` `/ticket close` `/ticket add` `/ticket remove` |
 | Giveaways | `/giveaway start` `/giveaway end` `/giveaway reroll` `/giveaway list` |
 | Temp voice | `/voice lock` `/voice unlock` `/voice limit` `/voice rename` `/voice kick` `/voice claim` |
-| Community | `/suggest` `/sticky create` `/sticky remove` `/invites stats` `/invites leaderboard` `/invites reset` |
+| Community | `/suggest` `/sticky create` `/sticky remove` `/invites stats` `/invites leaderboard` `/invites reset` `/verify` `/apply` `/birthday` `/badges` `/solved` |
+| Support & Safety | `/modmail` `/report` `/appeal` `/punish` `/lockdown` `/shield` + right-click `Punish`, `Report Message`, `Report User` |
 | Minecraft | `/mc status` `/mc player` |
 | Fun | `/8ball` `/coinflip` `/roll` `/rps` `/choose` |
-| Games | `/game wordle` `/game hangman` `/game scramble` `/game minesweeper` `/game 2048` `/game memory` `/game battleship` `/game blackjack` `/game highlow` `/game tictactoe` `/game connect4` |
+| Games | `/game wordle` `/game hangman` `/game scramble` `/game minesweeper` `/game 2048` `/game memory` `/game battleship` `/game blackjack` `/game highlow` `/game tictactoe` `/game connect4` `/game werewolf` `/game imposter` |
 | Emojis | `/emoji add` (copy an emoji from another server or an image) `/emoji pack` |
 | Bot owners | `/bot status` `/bot check` `/bot update` `/bot restart` |
 
@@ -336,7 +350,7 @@ Moderation commands are only shown to members with the matching permission. A se
 ## Data and updates
 
 - **Data:** everything is stored in one SQLite file, `data/melon.db`. Back up the `data` folder to keep settings, cases, levels, schedules and giveaways.
-- **Built-in auto-updater:** `node index.js` runs under a lightweight supervisor, so updates and restarts work inside a single process (including Pterodactyl's Node.js egg). Open **Bot settings › Updates** (or run `/bot update`) to check and install updates in one click, or set `UPDATE_MODE=auto` for hands-free updates. **Be careful with `auto`:** your bot then downloads and runs whatever is pushed to the repository it follows (by default `jagvijayt-bot/All-in-one-Discord-bot`), with access to your token and data, without you looking first. The default, `notify`, only tells you an update is ready. If you use `auto`, point `UPDATE_REPO` at your own fork and update that fork yourself. Before every update, Melon snapshots `data/melon.db` and `config.js` into `data/backups/`, installs changed dependencies, and automatically rolls back if the new build crashes during startup.
+- **Built-in auto-updater:** `node index.js` runs under a lightweight supervisor, so updates and restarts work inside a single process (including Pterodactyl's Node.js egg). Open **Bot settings › Updates** (or run `/bot update`) to check and install updates in one click, or set `UPDATE_MODE=auto` for hands-free updates. **Be careful with `auto`:** your bot then downloads and runs whatever is pushed to the repository it follows (by default `melondevv/All-in-one-Discord-bot`), with access to your token and data, without you looking first. The default, `notify`, only tells you an update is ready. If you use `auto`, point `UPDATE_REPO` at your own fork and update that fork yourself. Before every update, Melon snapshots `data/melon.db` and `config.js` into `data/backups/`, installs changed dependencies, and automatically rolls back if the new build crashes during startup.
 - **Instant push updates:** set `UPDATE_WEBHOOK_SECRET` in `.env` and add a GitHub repository webhook pointing to `<DASHBOARD_URL>/webhooks/github` (`application/json`, push events) to trigger updates seconds after you push.
 - **Manual update:** you can still run `git pull && npm install` and restart normally.
 - **Docker:** `git pull`, then `docker compose up -d --build`. The updater only notifies in Docker, because the code lives in the image.

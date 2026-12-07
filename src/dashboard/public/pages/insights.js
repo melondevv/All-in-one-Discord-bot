@@ -13,6 +13,12 @@ function svgEl(tag, attrs = {}, ...children) {
   const node = document.createElementNS(SVG_NS, tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value === null || value === undefined || value === false) continue;
+    if (key === 'style') {
+      if (typeof value === 'object') {
+        for (const [name, v] of Object.entries(value)) node.style.setProperty(name, String(v));
+      }
+      continue;
+    }
     node.setAttribute(key, String(value));
   }
   for (const child of children.flat(Infinity)) {
@@ -126,12 +132,14 @@ function lineAreaChart(series, { field, label, tone, days }) {
     : '';
 
   const showDots = len <= 31;
+  const dotStep = Math.min(16, 220 / Math.max(1, len - 1));
   const dots = showDots
-    ? points.map(([x, y, v, day]) => svgEl('circle', {
+    ? points.map(([x, y, v, day], i) => svgEl('circle', {
       class: `chart-dot chart-dot-${tone}`,
       cx: x.toFixed(1),
       cy: y.toFixed(1),
       r: len <= 10 ? 3.5 : 2.2,
+      style: { '--i': i },
     }, svgEl('title', {}, `${shortDate(day)}: ${number(v)} ${label.toLowerCase()}`)))
     : [];
 
@@ -145,11 +153,12 @@ function lineAreaChart(series, { field, label, tone, days }) {
     role: 'img',
     'aria-label': summary,
     preserveAspectRatio: 'xMidYMid meet',
+    style: showDots ? { '--dot-step': `${dotStep.toFixed(2)}ms` } : null,
   },
   svgEl('title', {}, summary),
   ...layers,
   areaPath && svgEl('path', { class: `chart-area chart-area-${tone}`, d: areaPath }),
-  linePath && svgEl('path', { class: `chart-line chart-line-${tone}`, d: linePath }),
+  linePath && svgEl('path', { class: `chart-line chart-line-${tone}`, d: linePath, pathLength: '1' }),
   ...dots);
 }
 
@@ -170,12 +179,14 @@ function dualLineChart(series, { days }) {
 
   const pathFor = (vals) => vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`).join(' ');
   const showDots = len <= 31;
+  const dotStep = Math.min(16, 220 / Math.max(1, len - 1));
   const dotsFor = (vals, tone, word) => (showDots
     ? vals.map((v, i) => svgEl('circle', {
       class: `chart-dot chart-dot-${tone}`,
       cx: xAt(i).toFixed(1),
       cy: yAt(v).toFixed(1),
       r: len <= 10 ? 3.5 : 2.1,
+      style: { '--i': i },
     }, svgEl('title', {}, `${shortDate(series[i].day)}: ${number(v)} ${word}`)))
     : []);
 
@@ -187,10 +198,11 @@ function dualLineChart(series, { days }) {
     role: 'img',
     'aria-label': summary,
     preserveAspectRatio: 'xMidYMid meet',
+    style: showDots ? { '--dot-step': `${dotStep.toFixed(2)}ms` } : null,
   },
   svgEl('title', {}, summary),
   ...layers,
-  series.length && svgEl('path', { class: 'chart-line chart-line-green', d: pathFor(joins) }),
+  series.length && svgEl('path', { class: 'chart-line chart-line-green', d: pathFor(joins), pathLength: '1' }),
   series.length && svgEl('path', { class: 'chart-line chart-line-red chart-line-dashed', d: pathFor(leaves) }),
   ...dotsFor(joins, 'green', 'joins'),
   ...dotsFor(leaves, 'red', 'leaves'));
@@ -211,6 +223,7 @@ function barChart(series, { field, label, unit, tone, days }) {
   const slot = plotW / len;
   const barW = Math.max(2, Math.min(28, slot * 0.72));
   const baseY = pad.top + plotH;
+  const step = Math.min(18, 300 / Math.max(1, len - 1));
 
   const bars = values.map((v, i) => {
     const hPx = v > 0 ? Math.max(2, (v / maxY) * plotH) : 0;
@@ -223,6 +236,7 @@ function barChart(series, { field, label, unit, tone, days }) {
       width: barW.toFixed(1),
       height: hPx.toFixed(1),
       rx: barW >= 6 ? 1.5 : 0,
+      style: { '--i': i },
     }, svgEl('title', {}, `${shortDate(series[i].day)}: ${number(v)} ${unit}`));
   });
 
@@ -236,6 +250,7 @@ function barChart(series, { field, label, unit, tone, days }) {
     role: 'img',
     'aria-label': summary,
     preserveAspectRatio: 'xMidYMid meet',
+    style: { '--step': `${step.toFixed(2)}ms` },
   },
   svgEl('title', {}, summary),
   ...layers,
@@ -259,6 +274,15 @@ function chartCard(title, totalLabel, svgNode, legend = null, empty = false) {
       empty && h('p', { class: 'field-hint insights-empty-note' }, 'No activity recorded in this period yet.')));
 }
 
+function chartDataKey(payload) {
+  const rows = payload?.series ?? [];
+  let sig = `${payload?.days ?? ''}|${rows.length}`;
+  for (const r of rows) {
+    sig += `|${r.day ?? ''},${r.messages ?? 0},${r.joins ?? 0},${r.leaves ?? 0},${r.voiceMinutes ?? 0},${r.commands ?? 0}`;
+  }
+  return sig;
+}
+
 function getState(ctx) {
   return (ctx.ui.insights ??= {
     days: 30,
@@ -266,6 +290,7 @@ function getState(ctx) {
     loaded: false,
     error: null,
     payload: null,
+    drawnKey: null,
   });
 }
 
@@ -336,6 +361,9 @@ export const insightsPage = {
     }
 
     const { now, totals, series, days } = st.payload;
+    const dataKey = chartDataKey(st.payload);
+    const animate = dataKey !== st.drawnKey;
+    st.drawnKey = dataKey;
     const net = (totals.joins ?? 0) - (totals.leaves ?? 0);
     const netText = net > 0 ? `+${number(net)}` : number(net);
 
@@ -363,7 +391,7 @@ export const insightsPage = {
       nowPanel,
       toolbar,
       totalsStrip,
-      h('div', { class: 'insights-grid' },
+      h('div', { class: animate ? 'insights-grid is-drawing' : 'insights-grid' },
         chartCard(
           'Messages',
           `${number(totals.messages ?? 0)} total`,

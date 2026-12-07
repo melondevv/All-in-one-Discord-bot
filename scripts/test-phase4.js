@@ -556,5 +556,7 @@ await test('customcommands: handleCustomInteraction renders placeholders, roles,
   assert.equal(await customcommands.handleCustomInteraction(makeInteraction({ commandName: 'ip', userId: 'u3' })), false);
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 console.log(process.exitCode ? 'Phase 4 checks failed.' : `All ${passed} Phase 4 checks passed.`);

@@ -8,6 +8,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Events, PermissionFlagsBits as P } from 'discord.js';
 import { kv } from './db.js';
+import { EMBED_ROUTE_PATTERNS } from './dashboard/embed-routes.js';
+import { ADVANCED_ROUTE_PATTERNS } from './dashboard/advanced-routes.js';
+import { PLATFORM_ROUTE_PATTERNS } from './dashboard/platform-routes.js';
+import { V15_ROUTE_PATTERNS } from './dashboard/v15-routes.js';
 import { getGuild, STAFF_PAGE_KEYS } from './settings.js';
 import { dashboardUrl } from './util.js';
 
@@ -44,11 +48,16 @@ export const SETTING_SECTION_PAGE = {
   counting: 'counting',
   games: 'games',
   stats: 'stats',
+  verification: 'embeds',
 };
 
 const MODULE_PAGE = {
   ...SETTING_SECTION_PAGE,
   schedules: 'schedules',
+  applications: 'applications',
+  monitoring: 'monitoring',
+  accountability: 'accountability',
+  modmail: 'inbox',
 };
 
 // Maps every staff-accessible /api/guilds/:guildId subpath to its page key.
@@ -70,6 +79,10 @@ const ROUTE_PAGES = [
   [/^\/leaderboard$/, 'leveling'],
   [/^\/invites\/leaderboard$/, 'invites'],
   [/^\/cases$/, 'moderation'],
+  ...EMBED_ROUTE_PATTERNS,
+  ...ADVANCED_ROUTE_PATTERNS,
+  ...PLATFORM_ROUTE_PATTERNS,
+  ...V15_ROUTE_PATTERNS,
 ];
 
 export const isGuildManager = (member) => Boolean(member?.permissions?.has?.(P.ManageGuild));

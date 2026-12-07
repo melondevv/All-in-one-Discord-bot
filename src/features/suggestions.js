@@ -1,6 +1,7 @@
 // Suggestions: /suggest posts an idea to the suggestions channel with vote reactions.
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { SLOTS } from '../emojis.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { getGuild } from '../settings.js';
 import { embed, emojiFor, note, reply, theme } from '../theme.js';
 import { truncate, UserError } from '../util.js';
@@ -26,8 +27,15 @@ const suggest = {
     if (!channel?.isTextBased()) throw new UserError("Suggestions aren't set up here yet. An admin can pick a channel in the dashboard.");
     const idea = interaction.options.getString('idea', true);
     const t = theme(interaction.guildId);
+    const custom = renderBotEmbed(interaction.guildId, 'suggestions.post', {
+      user: `${interaction.user}`,
+      'user.name': interaction.member?.displayName ?? interaction.user.username,
+      suggestion: idea,
+      server: interaction.guild?.name ?? '',
+    });
     const message = await channel.send({
-      embeds: [embed(t, {
+      ...(custom?.content ? { content: custom.content } : {}),
+      embeds: [custom?.embed ?? embed(t, {
         title: `${t.e('suggestion')} Suggestion`,
         text: idea,
         author: { name: interaction.user.username, iconURL: interaction.user.displayAvatarURL() },

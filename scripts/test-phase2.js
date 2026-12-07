@@ -471,5 +471,7 @@ await test('dashboard phase2.js: strict CSP and valid icon names', () => {
   }
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 console.log(process.exitCode ? 'Some Phase 2 checks failed.' : `All ${passed} Phase 2 checks passed.`);

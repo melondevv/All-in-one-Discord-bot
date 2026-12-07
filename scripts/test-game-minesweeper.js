@@ -236,6 +236,8 @@ test('payload: timeout and giving up end the game', () => {
   assert.match(gaveup.embeds[0].data.description, /gave up/);
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 if (process.exitCode) process.exit(1);
 console.log(`Minesweeper: ${passed} tests passed.`);

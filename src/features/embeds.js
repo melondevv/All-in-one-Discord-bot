@@ -1,22 +1,14 @@
 // Visual embed builder: validation, Discord message construction, reusable templates, and sent message editing.
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   DiscordAPIError,
-  EmbedBuilder,
   PermissionFlagsBits as P,
 } from 'discord.js';
 import { sql } from '../db.js';
-import { theme } from '../theme.js';
+import { buildDiscordMultiMessage, validateMultiEmbedPayload } from '../embed-payload.js';
 import { ID_RE, UserError } from '../util.js';
 
 export const MAX_TEMPLATES = 25;
 export const MAX_SENT_EMBEDS = 50;
-const MAX_EMBED_CHARS = 6000;
-const HEX_RE = /^#[0-9a-f]{6}$/i;
-
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function cleanString(value, label, { max, required = false } = {}) {
   if (value === null || value === undefined) {
@@ -29,181 +21,19 @@ function cleanString(value, label, { max, required = false } = {}) {
   return value;
 }
 
-function cleanUrl(value, label, { required = false } = {}) {
-  if (value === null || value === undefined || value === '') {
-    if (required) throw new UserError(`${label} must be a link starting with http:// or https://.`);
-    return '';
-  }
-  if (typeof value !== 'string') throw new UserError(`${label} must be a link starting with http:// or https://.`);
-  const trimmed = value.trim();
-  if (trimmed === '') {
-    if (required) throw new UserError(`${label} must be a link starting with http:// or https://.`);
-    return '';
-  }
-  if (trimmed.length > 2048 || /[\s<>"]/.test(trimmed)) {
-    throw new UserError(`${label} must be a valid link starting with http:// or https://.`);
-  }
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new UserError(`${label} must be a valid link starting with http:// or https://.`);
-  }
-  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-    throw new UserError(`${label} must start with http:// or https://.`);
-  }
-  return trimmed;
-}
-
-function cleanColor(value) {
-  if (value === null || value === undefined || value === '') return null;
-  if (typeof value !== 'string' || !HEX_RE.test(value.trim())) {
-    throw new UserError('Embed color must be a hex color like #8fd14f.');
-  }
-  return value.trim().toLowerCase();
-}
-
 export function validateEmbedPayload(input) {
-  if (!isObject(input)) throw new UserError('Embed payload must be an object.');
-
-  const content = cleanString(input.content, 'Message content', { max: 2000 });
-
-  if (input.embed !== undefined && input.embed !== null && !isObject(input.embed)) {
-    throw new UserError('Embed data must be an object.');
+  if (
+    input && typeof input === 'object' && !Array.isArray(input.embeds)
+    && Array.isArray(input.buttons) && input.buttons.length > 5
+    && input.buttons.every((b) => b && typeof b === 'object' && b.row === undefined && b.style === undefined)
+  ) {
+    throw new UserError('A single row can have at most 5 link buttons. Assign a row (0-4) to add more rows.');
   }
-  const rawEmbed = input.embed ?? {};
-
-  const title = cleanString(rawEmbed.title, 'Embed title', { max: 256 });
-  const url = cleanUrl(rawEmbed.url, 'Title URL');
-  const description = cleanString(rawEmbed.description, 'Embed description', { max: 4096 });
-  const color = cleanColor(rawEmbed.color);
-  const authorName = cleanString(rawEmbed.authorName, 'Author name', { max: 256 });
-  const authorIcon = cleanUrl(rawEmbed.authorIcon, 'Author icon URL');
-  const footerText = cleanString(rawEmbed.footerText, 'Footer text', { max: 2048 });
-  const footerIcon = cleanUrl(rawEmbed.footerIcon, 'Footer icon URL');
-  const thumbnail = cleanUrl(rawEmbed.thumbnail, 'Thumbnail URL');
-  const image = cleanUrl(rawEmbed.image, 'Image URL');
-  const timestamp = Boolean(rawEmbed.timestamp);
-
-  let fields = [];
-  if (rawEmbed.fields !== undefined && rawEmbed.fields !== null) {
-    if (!Array.isArray(rawEmbed.fields)) throw new UserError('Embed fields must be a list.');
-    if (rawEmbed.fields.length > 25) throw new UserError('An embed can have at most 25 fields.');
-    fields = rawEmbed.fields.map((f, i) => {
-      if (!isObject(f)) throw new UserError(`Field ${i + 1} must be an object.`);
-      return {
-        name: cleanString(f.name, `Field ${i + 1} name`, { max: 256, required: true }),
-        value: cleanString(f.value, `Field ${i + 1} value`, { max: 1024, required: true }),
-        inline: Boolean(f.inline),
-      };
-    });
-  }
-
-  let buttons = [];
-  if (input.buttons !== undefined && input.buttons !== null) {
-    if (!Array.isArray(input.buttons)) throw new UserError('Buttons must be a list.');
-    if (input.buttons.length > 5) throw new UserError('A message can have at most 5 link buttons.');
-    buttons = input.buttons.map((b, i) => {
-      if (!isObject(b)) throw new UserError(`Button ${i + 1} must be an object.`);
-      return {
-        label: cleanString(b.label, `Button ${i + 1} label`, { max: 80, required: true }),
-        url: cleanUrl(b.url, `Button ${i + 1} URL`, { required: true }),
-      };
-    });
-  }
-
-  const hasContent = content.trim().length > 0;
-  const hasEmbed = Boolean(title.trim() || description.trim() || fields.length > 0 || image);
-  if (!hasContent && !hasEmbed) {
-    throw new UserError('Add message text or embed content (a title, description, field or image) before saving or sending.');
-  }
-
-  const totalChars =
-    title.length +
-    description.length +
-    authorName.length +
-    footerText.length +
-    fields.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
-
-  if (totalChars > MAX_EMBED_CHARS) {
-    throw new UserError(`Embed text exceeds Discord's ${MAX_EMBED_CHARS}-character limit (${totalChars} characters).`);
-  }
-
-  return {
-    content,
-    embed: {
-      title,
-      url,
-      description,
-      color,
-      authorName,
-      authorIcon,
-      footerText,
-      footerIcon,
-      thumbnail,
-      image,
-      timestamp,
-      fields,
-    },
-    buttons,
-  };
+  return validateMultiEmbedPayload(input);
 }
 
-function hasAnyEmbedVisual(e) {
-  return Boolean(
-    e.title.trim() ||
-    e.description.trim() ||
-    e.fields.length > 0 ||
-    e.image ||
-    e.thumbnail ||
-    e.authorName.trim() ||
-    e.footerText.trim(),
-  );
-}
-
-export function buildDiscordMessage(guildId, payload) {
-  const clean = validateEmbedPayload(payload);
-  const t = theme(guildId);
-  const e = clean.embed;
-
-  const embeds = [];
-  if (hasAnyEmbedVisual(e)) {
-    const colorInt = e.color ? Number.parseInt(e.color.slice(1), 16) : t.colors.primary;
-    const builder = new EmbedBuilder().setColor(colorInt);
-    if (e.title.trim()) {
-      builder.setTitle(e.title);
-      if (e.url) builder.setURL(e.url);
-    }
-    if (e.description.trim()) builder.setDescription(e.description);
-    if (e.authorName.trim()) {
-      builder.setAuthor({ name: e.authorName, ...(e.authorIcon ? { iconURL: e.authorIcon } : {}) });
-    }
-    if (e.footerText.trim()) {
-      builder.setFooter({ text: e.footerText, ...(e.footerIcon ? { iconURL: e.footerIcon } : {}) });
-    }
-    if (e.thumbnail) builder.setThumbnail(e.thumbnail);
-    if (e.image) builder.setImage(e.image);
-    if (e.timestamp) builder.setTimestamp();
-    if (e.fields.length > 0) {
-      builder.addFields(e.fields.map((f) => ({ name: f.name, value: f.value, inline: f.inline })));
-    }
-    embeds.push(builder);
-  }
-
-  const components = clean.buttons.length > 0
-    ? [
-      new ActionRowBuilder().addComponents(
-        clean.buttons.map((b) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(b.label).setURL(b.url)),
-      ),
-    ]
-    : [];
-
-  return {
-    content: clean.content,
-    embeds,
-    components,
-    allowedMentions: { parse: ['users', 'roles'] },
-  };
+export function buildDiscordMessage(guildId, payload, options) {
+  return buildDiscordMultiMessage(guildId, payload, options);
 }
 
 // ---- Templates ------------------------------------------------------------------------------

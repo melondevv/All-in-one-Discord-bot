@@ -297,6 +297,8 @@ test('endGame: saves the score and only reports a new best when it is one', () =
   assert.equal(getBest(GUILD, USER, '2048'), 100);
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 if (process.exitCode) process.exit(1);
 console.log(`2048: ${passed} tests passed.`);

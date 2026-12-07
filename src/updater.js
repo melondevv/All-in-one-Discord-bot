@@ -33,9 +33,10 @@ import {
   writeJsonFile,
 } from './rollback.js';
 import { getBot } from './settings.js';
+import { migrateGitOriginIfLegacy, normalizeUpdateRepo } from './updater-compat.js';
 import { UserError } from './util.js';
 
-export const DEFAULT_REPO = 'jagvijayt-bot/All-in-one-Discord-bot';
+export const DEFAULT_REPO = 'melondevv/All-in-one-Discord-bot';
 const MAX_BACKUPS = 5;
 const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
@@ -218,13 +219,15 @@ export function getUpdaterConfig() {
   const saved = getBot().updater;
   const envMode = ['off', 'notify', 'auto'].includes(process.env.UPDATE_MODE) ? process.env.UPDATE_MODE : 'notify';
   const envChannel = ['main', 'releases'].includes(process.env.UPDATE_CHANNEL) ? process.env.UPDATE_CHANNEL : 'main';
-  const envRepo = isValidRepo(process.env.UPDATE_REPO) ? process.env.UPDATE_REPO : DEFAULT_REPO;
+  const rawEnvRepo = normalizeUpdateRepo(process.env.UPDATE_REPO);
+  const envRepo = isValidRepo(rawEnvRepo) ? rawEnvRepo : DEFAULT_REPO;
 
   // In Docker the code lives in the image, so updates are a rebuild: the updater only notifies.
   const chosen = saved.mode || envMode;
   const mode = process.env.MELON_DOCKER === '1' && chosen === 'auto' ? 'notify' : chosen;
   const channel = saved.channel || envChannel;
-  const repo = isValidRepo(saved.repo) ? saved.repo : envRepo;
+  const rawSavedRepo = normalizeUpdateRepo(saved.repo);
+  const repo = isValidRepo(rawSavedRepo) ? rawSavedRepo : envRepo;
   const branch = (process.env.UPDATE_BRANCH || 'main').trim() || 'main';
   const envInterval = Number.parseInt(process.env.UPDATE_INTERVAL ?? '', 10);
   const defaultInterval = channel === 'main' ? 15 : 360;
@@ -552,6 +555,8 @@ export async function applyUpdate({ force = false, trigger = 'manual' } = {}) {
         );
       }
 
+      migrateGitOriginIfLegacy(ROOT, (args, opts) => git(args, opts));
+
       const fetchRef = cfg.channel === 'releases' ? `refs/tags/${latest.tag}` : `refs/heads/${cfg.branch}`;
       const remoteUrl = `https://github.com/${cfg.repo}.git`;
       git(['fetch', '--no-tags', remoteUrl, fetchRef], { token });
@@ -751,7 +756,7 @@ export function handleWebhook({ event, rawBody, signature }) {
   }
 
   const cfg = getUpdaterConfig();
-  const repoName = payload.repository?.full_name;
+  const repoName = normalizeUpdateRepo(payload.repository?.full_name || '');
   if (!repoName || repoName.toLowerCase() !== cfg.repo.toLowerCase()) {
     return { status: 200, body: { ok: true, ignored: true, reason: 'Repository does not match.' } };
   }

@@ -2,6 +2,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import { embed, note, reply, theme } from '../theme.js';
 import { UserError } from '../util.js';
+import { tile } from './tiles.js';
 
 export const COLS = 5;
 export const ROWS = 4;
@@ -104,16 +105,18 @@ function cellButton(state, index) {
   const button = new ButtonBuilder().setCustomId(`mines:${state.messageId}:${index}`);
   if (state.phase === 'lost' && cell.mine) {
     return button
-      .setEmoji(index === state.mineIndex ? '💥' : '💣')
+      .setEmoji(index === state.mineIndex ? '💥' : tile('gm_mine') ?? '💣')
       .setLabel(BLANK)
       .setStyle(index === state.mineIndex ? ButtonStyle.Danger : ButtonStyle.Secondary)
       .setDisabled(true);
   }
   if (cell.revealed) {
     if (cell.adjacent === 0) return button.setLabel(BLANK).setStyle(ButtonStyle.Success).setDisabled(true);
+    const number = tile(`gm_${cell.adjacent}`);
+    if (number) return button.setEmoji(number).setLabel(BLANK).setStyle(ButtonStyle.Secondary).setDisabled(true);
     return button.setLabel(String(cell.adjacent)).setStyle(ButtonStyle.Primary).setDisabled(true);
   }
-  if (cell.flagged) return button.setEmoji('🚩').setLabel(BLANK).setStyle(ButtonStyle.Danger).setDisabled(ended);
+  if (cell.flagged) return button.setEmoji(tile('gm_flag') ?? '🚩').setLabel(BLANK).setStyle(ButtonStyle.Danger).setDisabled(ended);
   return button.setLabel(BLANK).setStyle(ButtonStyle.Secondary).setDisabled(ended);
 }
 

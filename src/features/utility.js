@@ -18,7 +18,7 @@ import { embed, note, ok, reply, theme } from '../theme.js';
 import { canOpenDashboard, dashboardLink, isPrivate } from '../access.js';
 import { formatDuration, inviteUrl, parseDuration, truncate, UserError } from '../util.js';
 
-const SOURCE_URL = 'https://github.com/jagvijayt-bot/All-in-one-Discord-bot';
+const SOURCE_URL = 'https://github.com/melondevv/All-in-one-Discord-bot';
 
 // A row of link buttons from [label, url] pairs, skipping empty urls.
 function links(pairs) {

@@ -8,7 +8,7 @@ const where = (ctx, channelId, missing) => (channelId ? { text: `#${ctx.channel(
 
 const GAME_COMMANDS = [
   'wordle', 'hangman', 'scramble', 'minesweeper', '2048', 'memory',
-  'battleship', 'blackjack', 'highlow', 'tictactoe', 'connect4',
+  'battleship', 'blackjack', 'highlow', 'tictactoe', 'connect4', 'werewolf', 'imposter',
 ];
 
 function moduleOff(ctx, key) {

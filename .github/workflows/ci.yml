@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check every JavaScript file
+        run: find src scripts -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Static checks (CSP and icon names)
+        run: |
+          cat > "$RUNNER_TEMP/static-check.mjs" <<'JS'
+          import { readdirSync, readFileSync } from 'node:fs';
+          import { join, relative } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+
+          const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+            entry.isDirectory() ? walk(join(dir, entry.name)) : entry.name.endsWith('.js') ? [join(dir, entry.name)] : []);
+          // ui.js may write HTML for the icon sprite and the escaped Markdown renderer; nothing else may.
+          const TRUSTED = new Set(["svg.innerHTML = ICONS[name] ?? '';", 'span.innerHTML = html;']);
+          const files = walk('src/dashboard/public');
+          const problems = [];
+
+          for (const file of files) {
+            const path = relative('.', file).replaceAll('\\', '/');
+            readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
+              const code = line.trim();
+              if (!code || /^(\/\/|\*|\/\*)/.test(code)) return;
+              const at = `${path}:${index + 1}`;
+              if (code.includes('insertAdjacentHTML')) problems.push(`${at}: insertAdjacentHTML breaks the CSP, build the DOM with h()`);
+              if (/(?:inner|outer)HTML\s*=/.test(code) && !(path === 'src/dashboard/public/ui.js' && TRUSTED.has(code))) problems.push(`${at}: writing HTML from a string breaks the CSP, build the DOM with h()`);
+              if (/\beval\(|new Function\(|document\.write|setAttribute\(\s*['"]style/.test(code)) problems.push(`${at}: construct blocked by the CSP`);
+            });
+          }
+
+          const { ICONS } = await import(pathToFileURL('src/icons.js').href);
+          const names = new Set(files.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/\bicon\(\s*['"]([^'"]+)['"]/g)].map((match) => match[1])));
+          for (const name of names) if (!Object.hasOwn(ICONS, name)) problems.push(`src/dashboard/public: icon('${name}') is not defined in src/icons.js`);
+
+          if (problems.length > 0) {
+            for (const problem of problems) console.error(`::error::${problem}`);
+            process.exit(1);
+          }
+          console.log(`Static checks passed: ${files.length} dashboard scripts, ${names.size} icon names.`);
+          JS
+          node "$RUNNER_TEMP/static-check.mjs"
+
+      - name: Run the self-check suite
+        env:
+          # The suite opens a SQLite database; keep it out of the checkout.
+          DATA_DIR: ${{ runner.temp }}/melon-ci-data
+        run: npm run check

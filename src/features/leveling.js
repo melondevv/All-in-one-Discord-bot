@@ -2,6 +2,7 @@
 import { randomInt } from 'node:crypto';
 import { AttachmentBuilder, Events, PermissionFlagsBits as P, SlashCommandBuilder } from 'discord.js';
 import { renderRankCard } from '../cards.js';
+import { renderBotEmbed } from '../bot-embeds.js';
 import { sql } from '../db.js';
 import { getGuild } from '../settings.js';
 import { embed, ok, palette, reply, theme } from '../theme.js';
@@ -57,8 +58,12 @@ async function announce(guild, member, level, channel = null) {
   const settings = getGuild(guild.id).leveling;
   if (settings.announce === 'off') return;
   const t = theme(guild.id);
-  const text = fill(settings.message, { ...memberVars(member), level });
-  const payload = { embeds: [embed(t, { text: `${t.e('level')} ${text}` })] };
+  const vars = { ...memberVars(member), member_count: guild.memberCount, level, xp: getXp(guild.id, member.id) };
+  const custom = renderBotEmbed(guild.id, 'leveling.levelup', vars);
+  const text = fill(settings.message, vars);
+  const payload = custom
+    ? { ...(custom.content ? { content: custom.content } : {}), embeds: [custom.embed], allowedMentions: custom.allowedMentions }
+    : { embeds: [embed(t, { text: `${t.e('level')} ${text}` })] };
   if (settings.announce === 'dm') {
     await member.send(payload).catch(() => {});
     return;

@@ -5,7 +5,7 @@ import { PermissionFlagsBits as P, PermissionsBitField } from 'discord.js';
 export const INVITE_PERMISSIONS = new PermissionsBitField([
   P.ViewChannel, P.SendMessages, P.SendMessagesInThreads, P.CreatePublicThreads, P.EmbedLinks, P.AttachFiles,
   P.ReadMessageHistory, P.AddReactions, P.UseExternalEmojis, P.ManageMessages, P.ManageChannels, P.ManageRoles,
-  P.ManageGuild, P.ManageGuildExpressions, P.KickMembers, P.BanMembers, P.ModerateMembers, P.ViewAuditLog, P.Connect, P.Speak,
+  P.ManageGuild, P.ManageGuildExpressions, P.ManageWebhooks, P.KickMembers, P.BanMembers, P.ModerateMembers, P.ViewAuditLog, P.Connect, P.Speak,
   P.MoveMembers,
 ]).bitfield;
 
@@ -75,6 +75,10 @@ export function roleGrants(s) {
       who: items.map((w) => [w?.enabled, w?.trigger, w?.conditions, roleActions(w).map((a) => [a?.type, a?.role])]),
       roles: ids(items.flatMap((w) => roleActions(w).map((a) => a?.role))),
     };
+  }
+  if (s?.verification?.role !== undefined) {
+    const roles = ids([s.verification.role]);
+    out.verification = { who: roles, roles };
   }
   return out;
 }

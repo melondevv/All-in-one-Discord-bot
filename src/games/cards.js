@@ -1,5 +1,6 @@
 // A 52-card deck and the short labels the card games show on buttons and in embeds.
 import { randomInt } from 'node:crypto';
+import { cardTile, tile } from './tiles.js';
 
 export const SUITS = ['♠', '♥', '♦', '♣'];
 
@@ -21,3 +22,7 @@ const NAMES = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 
 // { rank: 14, suit: '♠' } -> 'A♠', { rank: 10, suit: '♥' } -> '10♥'.
 export const cardText = (card) => `${NAMES[card.rank] ?? card.rank}${card.suit}`;
+
+// The card emoji when the game emojis are installed, else the short label.
+export const cardFace = (card) => tile(cardTile(card)) ?? cardText(card);
+export const cardBack = () => tile('gc_back') ?? '🂠';

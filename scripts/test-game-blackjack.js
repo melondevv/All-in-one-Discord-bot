@@ -211,5 +211,7 @@ await test('flow: the game is registered and only its player may press', async (
   assert.equal(button(again, 'bj:hit').disabled, false);
 });
 
+const { closeDatabase } = await import('../src/db.js');
+closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 console.log(`Blackjack: ${passed} tests passed.`);

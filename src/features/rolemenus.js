@@ -4,6 +4,7 @@ import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, MessageFlags, PermissionFlagsBits as P, StringSelectMenuBuilder,
 } from 'discord.js';
 import { getGuild } from '../settings.js';
+import { renderBotEmbed, trackBotEmbedMessage } from '../bot-embeds.js';
 import { embed, note, reply, theme } from '../theme.js';
 import { givenRoleProblem, UserError } from '../util.js';
 
@@ -56,13 +57,29 @@ export async function publishMenu(guild, menu, member) {
   const problem = roles.map((entry) => givenRoleProblem(entry.role, member)).find(Boolean);
   if (problem) throw new UserError(problem);
 
-  const payload = { embeds: [embed(theme(guild.id), { title: menu.title, text: menu.description || undefined })], components: components(menu, roles) };
+  const custom = renderBotEmbed(guild.id, 'rolemenus.panel', {
+    title: menu.title,
+    description: menu.description || '',
+    server: guild.name,
+    member_count: guild.memberCount,
+  });
+  const payload = {
+    ...(custom?.content ? { content: custom.content } : {}),
+    embeds: [custom?.embed ?? embed(theme(guild.id), { title: menu.title, text: menu.description || undefined })],
+    components: components(menu, roles),
+  };
   try {
     if (menu.messageId) {
       const existing = await channel.messages.fetch(menu.messageId).catch(() => null);
-      if (existing) return (await existing.edit(payload)).id;
+      if (existing) {
+        const edited = await existing.edit(payload);
+        trackBotEmbedMessage(guild.id, 'rolemenus.panel', channel.id, edited.id, { title: menu.title });
+        return edited.id;
+      }
     }
-    return (await channel.send(payload)).id;
+    const sent = await channel.send(payload);
+    trackBotEmbedMessage(guild.id, 'rolemenus.panel', channel.id, sent.id, { title: menu.title });
+    return sent.id;
   } catch (error) {
     if (error instanceof DiscordAPIError && error.code === 50035) throw new UserError('One of the emojis is not a valid emoji.');
     if (error instanceof DiscordAPIError && error.code === 50013) throw new UserError(`I can't post in #${channel.name}. Check my permissions there.`);

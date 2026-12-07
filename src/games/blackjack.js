@@ -2,7 +2,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { embed, theme } from '../theme.js';
 import { UserError } from '../util.js';
-import { cardText, newDeck } from './cards.js';
+import { cardBack, cardFace, newDeck } from './cards.js';
 import { getBest, recordBest } from './records.js';
 
 const IDLE_MS = 300_000;
@@ -94,10 +94,10 @@ export function gamePayload(state) {
   const mine = handValue(state.player);
   const theirs = handValue(state.dealer);
   const dealerText = state.phase === 'playing'
-    ? `${cardText(state.dealer[0])} 🂠`
-    : `${state.dealer.map(cardText).join(' ')} · **${totalText(theirs)}**`;
+    ? `${cardFace(state.dealer[0])} ${cardBack()}`
+    : `${state.dealer.map(cardFace).join(' ')} · **${totalText(theirs)}**`;
   const lines = [
-    `**You:** ${state.player.map(cardText).join(' ')} · **${totalText(mine)}**`,
+    `**You:** ${state.player.map(cardFace).join(' ')} · **${totalText(mine)}**`,
     `**Melon:** ${dealerText}`,
     '',
   ];

@@ -11,7 +11,13 @@ export function h(tag, props, ...children) {
   for (const [key, value] of Object.entries(props ?? {})) {
     if (value === null || value === undefined || value === false) continue;
     if (key === 'class') el.className = value;
-    else if (key === 'style') for (const [name, v] of Object.entries(value)) el.style.setProperty(name, v);
+    else if (key === 'style') {
+      for (const [name, v] of Object.entries(value)) {
+        if (v === null || v === undefined || v === false) continue;
+        const prop = name.startsWith('--') ? name : name.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+        el.style.setProperty(prop, String(v));
+      }
+    }
     else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
     else if (PROPS.has(key)) el[key] = value;
     else el.setAttribute(key, value === true ? '' : String(value));
