@@ -302,7 +302,7 @@ export const responseEditorPage = {
                 value: st.testChannelId,
                 onchange: (ev) => { st.testChannelId = ev.target.value; },
               }, [h('option', { value: '' }, 'Pick test channel…'), ...channels.map((c) => h('option', { value: c.value, selected: c.value === st.testChannelId }, c.label))]),
-              button('Send test', { kind: 'ghost', small: true, icon: 'send', disabled: st.busy || ctx.readOnly, onclick: testSend }),
+              button('Send test', { kind: 'ghost', small: true, icon: 'message-square', disabled: st.busy || ctx.readOnly, onclick: testSend }),
             ),
           ),
           group('Live preview', 'Rendered with sample placeholders for this server.',
