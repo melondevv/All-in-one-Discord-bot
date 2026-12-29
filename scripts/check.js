@@ -1474,6 +1474,52 @@ await test('settings & updater: appearance presence, notification recipients and
   const rb = rollbackPendingUpdate({ dbBackup: backupDb, dbPath: customDb, installType: 'tarball' }, { rootDir: dstTree, dataDir: rbData, reason: 'test' });
   assert.equal(rb.ok, true);
   assert.equal(readFileSync(customDb, 'utf8'), 'good-db');
+
+  // notifyOwners does not mark a ref as notified when delivery fails, and marks it once delivery succeeds.
+  const { kv } = await import('../src/db.js');
+  kv.set('updater:notifiedRef', null);
+  const failingClient = {
+    owners: new Set(['100000000000000999']),
+    users: { fetch: async () => ({ send: async () => { throw new Error('DMs closed'); } }) },
+    channels: { cache: new Map() },
+  };
+  settings.patchBot({ updater: { dmOwners: true, notifyUsers: ['100000000000000999'], notifyChannel: null } });
+  const fakeCheck = {
+    available: true,
+    current: { label: '1111111' },
+    latest: { ref: 'abc1234567890', label: 'abc1234', title: 'Test update', url: '' },
+  };
+  const failedNotify = await upd.notifyOwners(fakeCheck, { client: failingClient });
+  assert.equal(failedNotify.sent, 0);
+  assert.equal(kv.get('updater:notifiedRef'), null, 'failed DM does not permanently suppress notification');
+  const okNotify = await upd.notifyOwners(fakeCheck, { client: fakeClient });
+  assert.equal(okNotify.sent, 1);
+  assert.equal(kv.get('updater:notifiedRef'), 'abc1234567890', 'successful DM marks ref as notified');
+  const dupNotify = await upd.notifyOwners(fakeCheck, { client: fakeClient });
+  assert.equal(dupNotify.alreadyNotified, true);
+
+  // profiles.js & resolveDbPath preserve downstream profile DBs while keeping standalone installs on melon.db.
+  const profiles = await import('../src/profiles.js');
+  const { resolveDbPath } = await import('../src/db.js');
+  assert.equal(profiles.activeProfileKey(''), 'all');
+  assert.equal(profiles.activeProfileKey('mod'), 'mod');
+  assert.ok(profiles.PROFILE_META.mod.moduleKeys.has('honeypot'));
+  assert.ok(profiles.activeProfile('all').label.length > 0);
+  assert.ok(profiles.activeProfile('all').presenceText.length > 0);
+
+  const dbTmp = join(tmpRoot, 'db-check');
+  mkdirSync(dbTmp, { recursive: true });
+  assert.equal(resolveDbPath(dbTmp, {}), join(dbTmp, 'melon.db'), 'standalone default uses melon.db');
+  assert.equal(resolveDbPath(dbTmp, { BOT_PROFILE: 'misc' }), join(dbTmp, 'jcrimzy-misc.db'), 'BOT_PROFILE selects profile DB');
+  assert.equal(resolveDbPath(dbTmp, { DB_FILE: 'custom.db' }), join(dbTmp, 'custom.db'), 'DB_FILE overrides path');
+  writeFileSync(join(dbTmp, 'jcrimzy-all.db'), 'existing');
+  assert.equal(resolveDbPath(dbTmp, {}), join(dbTmp, 'jcrimzy-all.db'), 'existing jcrimzy-all.db preserved when melon.db absent');
+  writeFileSync(join(dbTmp, 'melon.db'), 'existing');
+  assert.equal(resolveDbPath(dbTmp, {}), join(dbTmp, 'melon.db'), 'melon.db preferred when present and BOT_PROFILE unset');
+
+  const { websiteBridgeEnabled } = await import('../src/features/website-bridge.js');
+  assert.equal(websiteBridgeEnabled(), false, 'website bridge stays inactive without API key');
+
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 

@@ -436,16 +436,19 @@ export async function sendTestUpdateNotification() {
   return res;
 }
 
-async function notifyOwners(check) {
-  if (!state.client || !check?.available || !check.latest?.ref) return;
-  if (kv.get('updater:notifiedRef') === check.latest.ref) return;
-  kv.set('updater:notifiedRef', check.latest.ref);
+export async function notifyOwners(check, { client = state.client } = {}) {
+  if (!client || !check?.available || !check.latest?.ref) return { skipped: true };
+  if (kv.get('updater:notifiedRef') === check.latest.ref) return { alreadyNotified: true };
   const botName = brand().name || 'Melon';
   const headline = `A new GitHub update is available for **${botName}**: \`${check.current.label}\` → \`${check.latest.label}\``;
   const detail = check.latest.title ? `\n> ${check.latest.title}` : '';
   const link = check.latest.url ? `\n${check.latest.url}` : '';
   const text = `${headline}${detail}${link}\nRun \`/bot update\` or open **Bot settings → Updates** in the dashboard to install it.`;
-  await sendUpdateMessage(text);
+  const res = await sendUpdateMessage(text, { client });
+  if (res.sent > 0 || res.channelSent) {
+    kv.set('updater:notifiedRef', check.latest.ref);
+  }
+  return res;
 }
 
 async function notifyOwnersApplied(fromLabel, toLabel, url, trigger) {
@@ -644,7 +647,7 @@ export async function applyUpdate({ force = false, trigger = 'manual' } = {}) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupDir = join(dataDir, 'backups', `${stamp}-${current.label.replace(/[^\w.-]/g, '_')}`);
     mkdirSync(backupDir, { recursive: true });
-    const dbBackup = join(backupDir, 'melon.db');
+    const dbBackup = join(backupDir, basename(dbPath));
     backupDatabase(dbBackup);
 
     let configBackup = null;
@@ -788,9 +791,10 @@ async function pollTick() {
   }
 }
 
-export function rescheduleUpdater() {
+export function rescheduleUpdater({ runNow = false, clearNotified = false } = {}) {
   clearInterval(state.pollTimer);
   state.pollTimer = null;
+  if (clearNotified) kv.set('updater:notifiedRef', null);
   const cfg = getUpdaterConfig();
   if (cfg.mode === 'off') return;
   const ms = cfg.intervalMinutes * 60_000;
@@ -798,6 +802,11 @@ export function rescheduleUpdater() {
     pollTick().catch(() => {});
   }, ms);
   state.pollTimer.unref();
+  if (runNow && state.client) {
+    setTimeout(() => {
+      pollTick().catch(() => {});
+    }, 250).unref();
+  }
 }
 
 export function startUpdater({ client, shutdown }) {

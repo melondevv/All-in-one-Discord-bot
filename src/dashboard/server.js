@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { ChannelType, DiscordAPIError, PermissionFlagsBits as P } from 'discord.js';
 import config from '../../config.js';
+import { activeProfile } from '../profiles.js';
 import { authorizeGuildRequest, isAllowed, isPrivate, makePass, readPass, resolveDashboardAccess } from '../access.js';
 import { getAnalytics } from '../analytics.js';
 import { addressKey, clientAddress, createLimiter, guardServer, isLoopback, isProxied } from './limits.js';
@@ -21,7 +22,7 @@ import { runMigrations } from '../migrations.js';
 import { clearLogs, getHealth, getLogs } from '../diagnostics.js';
 import { formatEmoji, importGuildEmojis, installApplicationEmojis, SLOTS } from '../emojis.js';
 import { installTiles, isTileName, tileStatus } from '../games/tiles.js';
-import { defaults, getBot, getGuild, guildSchema, MODULES, patchBot, patchGuild, SettingsError } from '../settings.js';
+import { BOT_PROFILES, DEFAULT_MODULE_BOTS, defaults, getBot, getGuild, guildSchema, MODULES, patchBot, patchGuild, SettingsError } from '../settings.js';
 import { brand, emojiFor, palette } from '../theme.js';
 import {
   applyUpdate,
@@ -481,6 +482,7 @@ export function startDashboard(client) {
 
   api.get('/me', async (req, res) => {
     const upd = req.isOwner ? getUpdaterState() : null;
+    const prof = activeProfile();
     res.json({
       user: {
         ...req.user,
@@ -489,10 +491,14 @@ export function startDashboard(client) {
       },
       owner: req.isOwner,
       hubAuthenticated: Boolean(req.isHubAuthenticated),
+      botProfile: prof.key,
+      allowedDashboardPages: prof.dashboardPages || null,
       bot: { id: client.user.id, name: client.user.username, avatarUrl: client.user.displayAvatarURL({ size: 128 }), invite: !isPrivate() || req.isOwner ? inviteUrl(client) : null },
       brand: brand(),
       dashboard: { name: getBot().dashboard.name, logo: getBot().dashboard.logo, accent: getBot().dashboard.accent },
       modules: MODULES,
+      botProfiles: BOT_PROFILES,
+      defaultModuleBots: DEFAULT_MODULE_BOTS,
       slots: SLOTS,
       defaults: defaults(guildSchema),
       botPalette: palette(null),
@@ -921,6 +927,73 @@ export function startDashboard(client) {
     }
   });
 
+  // Direct JSON XP backup importer (supports flat { xp: { userId: { xp } | number } } and nested guild buckets).
+  api.post('/guilds/:guildId/import/json', express.json({ limit: '10mb' }), (req, res) => {
+    const raw = req.body && typeof req.body === 'object' ? req.body : null;
+    if (!raw) throw new UserError('Paste or upload a valid JSON backup.');
+    let xpRoot = raw.xp && typeof raw.xp === 'object' ? raw.xp : (raw.levels && typeof raw.levels === 'object' ? raw.levels : null);
+    if (!xpRoot) throw new UserError('Could not find an "xp" or "levels" object in the JSON file.');
+
+    let isLegacyCurve = Boolean(raw.convertLegacyCurve);
+    if (xpRoot[req.guild.id] && typeof xpRoot[req.guild.id] === 'object' && !('xp' in xpRoot[req.guild.id])) {
+      xpRoot = xpRoot[req.guild.id];
+      isLegacyCurve = true;
+    } else {
+      const firstVal = Object.values(xpRoot)[0];
+      if (firstVal && typeof firstVal === 'object' && !('xp' in firstVal)) {
+        const innerKeys = Object.keys(firstVal);
+        if (innerKeys.length > 0 && /^\d{17,20}$/.test(innerKeys[0])) {
+          xpRoot = firstVal;
+          isLegacyCurve = true;
+        }
+      } else if (firstVal && typeof firstVal === 'object' && 'lastMessageAt' in firstVal) {
+        isLegacyCurve = true;
+      }
+    }
+
+    const oldXpNeeded = (lvl) => (lvl <= 0 ? 0 : Math.floor(80 * (lvl ** 1.8)));
+    const newXpToNext = (lvl) => 5 * (lvl ** 2) + 50 * lvl + 100;
+    const convertLegacyXp = (oldXp) => {
+      if (oldXp <= 0) return 0;
+      let lvl = 0;
+      while (lvl < 500 && oldXp >= oldXpNeeded(lvl + 1)) lvl += 1;
+      const floor = oldXpNeeded(lvl);
+      const ceil = oldXpNeeded(lvl + 1);
+      const progress = ceil > floor ? Math.max(0, Math.min(1, (oldXp - floor) / (ceil - floor))) : 0;
+      let total = 0;
+      for (let i = 0; i < lvl; i += 1) total += newXpToNext(i);
+      return total + Math.round(progress * newXpToNext(lvl));
+    };
+
+    const summary = { players: 0, raised: 0, kept: 0, skipped: 0, convertedCurve: isLegacyCurve };
+    const upsert = sql(
+      'INSERT INTO levels (guild_id, user_id, xp) VALUES (?, ?, ?) ON CONFLICT(guild_id, user_id) DO UPDATE SET xp = excluded.xp WHERE excluded.xp > levels.xp',
+    );
+    const readCur = sql('SELECT xp FROM levels WHERE guild_id = ? AND user_id = ?');
+    for (const [userId, val] of Object.entries(xpRoot)) {
+      summary.players += 1;
+      if (!/^\d{17,20}$/.test(userId)) {
+        summary.skipped += 1;
+        continue;
+      }
+      const rawXp = typeof val === 'number' ? Math.floor(val) : Math.floor(Number(val?.xp ?? NaN));
+      if (!Number.isFinite(rawXp) || rawXp < 0) {
+        summary.skipped += 1;
+        continue;
+      }
+      const xp = isLegacyCurve ? convertLegacyXp(rawXp) : rawXp;
+      const cur = readCur.get(req.guild.id, userId);
+      if (cur && cur.xp >= xp) {
+        summary.kept += 1;
+        continue;
+      }
+      upsert.run(req.guild.id, userId, xp);
+      summary.raised += 1;
+    }
+    recordAudit(req.guild.id, req.user, 'import', `Imported JSON levels: ${summary.raised} raised, ${summary.kept} kept`);
+    res.json({ summary });
+  });
+
   api.get('/guilds/:guildId/invites/leaderboard', (req, res) => {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.max(1, Math.min(50, Number.parseInt(req.query.limit, 10) || 10));
@@ -1095,7 +1168,13 @@ export function startDashboard(client) {
       stopPresenceRotator();
       applyPresence(client);
     }
-    if (req.body.updater) rescheduleUpdater();
+    if (req.body.updater) {
+      const notifyChanged = req.body.updater.dmOwners !== undefined
+        || req.body.updater.notifyUsers !== undefined
+        || req.body.updater.notifyChannel !== undefined
+        || req.body.updater.mode !== undefined;
+      rescheduleUpdater({ runNow: notifyChanged, clearNotified: notifyChanged });
+    }
     res.json({ settings, updater: getUpdaterState() });
   });
 

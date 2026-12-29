@@ -23,7 +23,8 @@ import { startAnalytics } from './analytics.js';
 import { initAdvancedDb } from './advanced-db.js';
 import { runMigrations } from './migrations.js';
 import { kv } from './db.js';
-import { getBot, getGuild, MODULES } from './settings.js';
+import { getBot, getGuild, isModuleOwnedByMe, MODULES } from './settings.js';
+import { activeProfile } from './profiles.js';
 import { checkCommandGate, recordModuleError, recordModuleRun } from './module-manager.js';
 import { executeCustomCommandV2, startCustomCommandScheduler } from './custom-cmd-builder.js';
 import { startMonitoring } from './monitoring.js';
@@ -80,14 +81,106 @@ import appealsFeature from './features/appeals.js';
 import protectionTools from './features/protection-tools.js';
 import shieldFeature from './features/shield.js';
 import communityPlus from './features/community-plus.js';
+import websiteBridge, { websiteBridgeEnabled } from './features/website-bridge.js';
 
-export const FEATURES = [
-  utility, moderation, temproles, automod, honeypot, logging, invites, welcome, leveling, music, tickets, giveaways, tempvoice,
-  autoresponder, rolemenus, suggestions, sticky, autothreads, events, workflows, counting, stats, starboard, schedules, customcommands, minecraft,
-  alerts, fun, games, emojis, owner,
-  verification, applications, punishContext, approvals, accountability,
-  caseCapture, modmailFeature, reportsFeature, appealsFeature, protectionTools, shieldFeature, communityPlus,
+const ALL_FEATURE_ENTRIES = [
+  ['utility', utility],
+  ['moderation', moderation],
+  ['temproles', temproles],
+  ['automod', automod],
+  ['honeypot', honeypot],
+  ['logging', logging],
+  ['invites', invites],
+  ['welcome', welcome],
+  ['leveling', leveling],
+  ['music', music],
+  ['tickets', tickets],
+  ['giveaways', giveaways],
+  ['tempvoice', tempvoice],
+  ['autoresponder', autoresponder],
+  ['rolemenus', rolemenus],
+  ['suggestions', suggestions],
+  ['sticky', sticky],
+  ['autothreads', autothreads],
+  ['events', events],
+  ['workflows', workflows],
+  ['counting', counting],
+  ['stats', stats],
+  ['starboard', starboard],
+  ['schedules', schedules],
+  ['customcommands', customcommands],
+  ['minecraft', minecraft],
+  ['alerts', alerts],
+  ['fun', fun],
+  ['games', games],
+  ['emojis', emojis],
+  ['owner', owner],
+  ['verification', verification],
+  ['applications', applications],
+  ['punishContext', punishContext],
+  ['approvals', approvals],
+  ['accountability', accountability],
+  ['caseCapture', caseCapture],
+  ['modmailFeature', modmailFeature],
+  ['reportsFeature', reportsFeature],
+  ['appealsFeature', appealsFeature],
+  ['protectionTools', protectionTools],
+  ['shieldFeature', shieldFeature],
+  ['communityPlus', communityPlus],
+  ...(websiteBridgeEnabled() ? [['websiteBridge', websiteBridge]] : []),
 ];
+
+const STATIC_CORE_OWNERS = {
+  utility: 'misc',
+  emojis: 'misc',
+  communityPlus: 'misc',
+  websiteBridge: 'misc',
+  owner: 'mod',
+};
+
+const _profile = activeProfile();
+export const FEATURES = ALL_FEATURE_ENTRIES
+  .filter(([key, mod]) => {
+    if (_profile.key === 'all') return true;
+    if (mod?.module) return true;
+    const pinned = STATIC_CORE_OWNERS[key];
+    return !pinned || pinned === _profile.key;
+  })
+  .map(([, mod]) => mod);
+
+function extractGuildIdFromArgs(args) {
+  for (const arg of args) {
+    if (!arg || typeof arg !== 'object') continue;
+    if (typeof arg.guildId === 'string' && arg.guildId) return arg.guildId;
+    if (typeof arg.guild?.id === 'string' && arg.guild.id) return arg.guild.id;
+    if (typeof arg.message?.guildId === 'string' && arg.message.guildId) return arg.message.guildId;
+    if (typeof arg.channel?.guildId === 'string' && arg.channel.guildId) return arg.channel.guildId;
+  }
+  return null;
+}
+
+function scopeClientForFeature(client, feature) {
+  if (!feature?.module || _profile.key === 'all') return client;
+  const modKey = feature.module;
+  return new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop === 'on' || prop === 'addListener') {
+        return (eventName, listener) => {
+          if (eventName === Events.ClientReady || eventName === Events.Raw || typeof listener !== 'function') {
+            return target[prop](eventName, listener);
+          }
+          return target[prop](eventName, (...args) => {
+            const guildId = extractGuildIdFromArgs(args);
+            if (guildId && !isModuleOwnedByMe(guildId, modKey)) return;
+            return listener(...args);
+          });
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
 
 // Collects commands and component handlers from every feature. Also used by scripts/check.js.
 export function collect(features = FEATURES) {
@@ -188,6 +281,9 @@ async function route(interaction, { commands, components }) {
     const allowedWhileOff = typeof currentCommand?.allowWhenDisabled === 'function'
       ? currentCommand.allowWhenDisabled(interaction)
       : Boolean(currentCommand?.allowWhenDisabled);
+    if (feature.module && !isModuleOwnedByMe(interaction.guildId, feature.module)) {
+      return;
+    }
     if (feature.module && !allowedWhileOff && !getGuild(interaction.guildId).modules[feature.module]) {
       await fail(interaction, disabledMessage(feature, interaction));
       return;
@@ -266,13 +362,18 @@ export async function startBot() {
     allowedMentions: { parse: ['users', 'roles'], repliedUser: false },
   });
 
+  client.setMaxListeners(50);
+
   const registry = collect();
   client.features = FEATURES;
   client.commands = registry.commands;
   client.owners = new Set();
 
-  for (const feature of FEATURES) feature.register?.(client);
-  registerSecretLeakGuard(client);
+  const isModOrAll = _profile.key === 'mod' || _profile.key === 'all';
+  const isMiscOrAll = _profile.key === 'misc' || _profile.key === 'all';
+
+  for (const feature of FEATURES) feature.register?.(scopeClientForFeature(client, feature));
+  if (isModOrAll) registerSecretLeakGuard(client);
   startAnalytics(client);
   client.on(Events.InteractionCreate, (interaction) => route(interaction, registry));
   client.on(Events.Error, (error) => console.error('[discord]', error));
@@ -290,12 +391,12 @@ export async function startBot() {
   if (brandingPresence?.rotate && brandingPresence.activities?.length > 1) {
     startPresenceRotator(client);
   }
-  startMonitoring(client);
-  startCustomCommandScheduler(client);
+  if (isModOrAll) startMonitoring(client);
+  if (isMiscOrAll) startCustomCommandScheduler(client);
   startJobScheduler(client);
-  startWebhookGateway();
-  startWorkflowsV2EventHooks(client);
-  startBackupScheduler();
+  if (isModOrAll) startWebhookGateway();
+  if (isMiscOrAll) startWorkflowsV2EventHooks(client);
+  if (isModOrAll) startBackupScheduler();
   await deployCommands(client, registry.commands).catch((error) => console.error('[bot] Command registration failed:', error));
   for (const guild of client.guilds.cache.values()) {
     const cfg = getGuild(guild.id);

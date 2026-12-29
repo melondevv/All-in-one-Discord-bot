@@ -4,6 +4,7 @@
 // falls back to its default instead of crashing a feature.
 import { kv, sql } from './db.js';
 import { SLOTS } from './emojis.js';
+import { activeProfileKey } from './profiles.js';
 import { ID_RE } from './util.js';
 
 export class SettingsError extends Error {}
@@ -184,8 +185,52 @@ export const STAFF_PAGE_KEYS = [
   'inbox', 'shield', 'doctor', 'automation',
 ];
 
+export const BOT_PROFILES = Object.freeze({
+  mod: 'Moderation Bot',
+  tickets: 'Tickets Bot',
+  misc: 'Event / Misc Bot',
+});
+
+export const DEFAULT_MODULE_BOTS = Object.freeze({
+  moderation: 'mod',
+  automod: 'mod',
+  honeypot: 'mod',
+  logging: 'mod',
+  verification: 'mod',
+  accountability: 'mod',
+  monitoring: 'mod',
+  tickets: 'tickets',
+  modmail: 'tickets',
+  applications: 'tickets',
+  autoresponder: 'tickets',
+  welcome: 'misc',
+  invites: 'misc',
+  leveling: 'misc',
+  music: 'misc',
+  giveaways: 'misc',
+  tempvoice: 'misc',
+  rolemenus: 'misc',
+  suggestions: 'misc',
+  stickies: 'misc',
+  autothreads: 'misc',
+  events: 'misc',
+  workflows: 'misc',
+  counting: 'misc',
+  stats: 'misc',
+  starboard: 'misc',
+  schedules: 'misc',
+  customcommands: 'misc',
+  minecraft: 'misc',
+  alerts: 'misc',
+  fun: 'misc',
+  games: 'misc',
+});
+
 export const guildSchema = {
   modules: Object.fromEntries(Object.entries(MODULES).map(([key, m]) => [key, S.bool(m.on)])),
+  moduleBots: Object.fromEntries(
+    Object.entries(MODULES).map(([key]) => [key, S.pick(DEFAULT_MODULE_BOTS[key] ?? 'misc', ['mod', 'tickets', 'misc'])]),
+  ),
   appearance: {
     colors: colorSpecs(),
     emojis: emojiSpecs(),
@@ -595,4 +640,17 @@ export function patchBot(input) {
   return next;
 }
 
-export const moduleOn = (guildId, module) => getGuild(guildId).modules[module] === true;
+export function moduleOwner(guildId, moduleKey) {
+  if (!guildId || !moduleKey) return DEFAULT_MODULE_BOTS[moduleKey] ?? 'misc';
+  return getGuild(guildId).moduleBots?.[moduleKey] ?? DEFAULT_MODULE_BOTS[moduleKey] ?? 'misc';
+}
+
+export function isModuleOwnedByMe(guildId, moduleKey) {
+  if (!moduleKey) return true;
+  const profile = activeProfileKey();
+  if (profile === 'all') return true;
+  return moduleOwner(guildId, moduleKey) === profile;
+}
+
+export const moduleOn = (guildId, module) =>
+  getGuild(guildId).modules[module] === true && isModuleOwnedByMe(guildId, module);

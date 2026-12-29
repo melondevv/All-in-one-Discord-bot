@@ -16,6 +16,7 @@ if (!process.env.DISCORD_TOKEN) {
 const { checkSetup } = await import('./setup.js');
 const { startBot } = await import('./bot.js');
 const { startDashboard } = await import('./dashboard/server.js');
+const { startHubSync } = await import('./hub-sync.js');
 const { flushAnalytics } = await import('./analytics.js');
 const { closeDatabase } = await import('./db.js');
 const { startUpdater } = await import('./updater.js');
@@ -30,12 +31,14 @@ const client = await startBot();
 console.log(`[bot] Add the bot to a server: ${inviteUrl(client)}`);
 const server = startDashboard(client);
 const tunnel = startTunnel();
+const stopHubSync = startHubSync(client, { shutdown });
 
 let closing = false;
 async function shutdown(exitCode = 0) {
   if (closing) return;
   closing = true;
   console.log(exitCode === 75 ? 'Restarting...' : 'Shutting down...');
+  stopHubSync?.();
   tunnel?.stop();
   await new Promise((resolve) => {
     if (!server) return resolve();

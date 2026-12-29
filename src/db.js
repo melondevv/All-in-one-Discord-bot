@@ -1,12 +1,25 @@
 // SQLite storage using Node's built-in driver, so the bot needs no database server.
 import { DatabaseSync } from 'node:sqlite';
-import { copyFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { activeProfileKey } from './profiles.js';
 
 export const dataDir = resolve(process.env.DATA_DIR || 'data');
 mkdirSync(dataDir, { recursive: true });
 
-export const dbPath = join(dataDir, 'melon.db');
+export function resolveDbPath(dir = dataDir, env = process.env) {
+  const explicit = (env.DB_FILE || '').trim();
+  if (explicit) return join(dir, basename(explicit));
+
+  const melonPath = join(dir, 'melon.db');
+  const profileKey = activeProfileKey(env.BOT_PROFILE);
+  const profileDb = join(dir, `jcrimzy-${profileKey}.db`);
+  if ((env.BOT_PROFILE || '').trim()) return profileDb;
+  if (!existsSync(melonPath) && existsSync(profileDb)) return profileDb;
+  return melonPath;
+}
+
+export const dbPath = resolveDbPath();
 export const db = new DatabaseSync(dbPath);
 
 db.exec(`
