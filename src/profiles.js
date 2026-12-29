@@ -1,7 +1,14 @@
 // Optional split-bot profile registry for multi-bot or embedded deployments.
 // Set BOT_PROFILE=mod | tickets | misc | all. Defaults to "all" (single all-in-one bot).
+// Branding labels can be overridden without editing this file in `branding/profiles.json`.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const VALID_PROFILES = Object.freeze(['mod', 'tickets', 'misc', 'all']);
+
+const PROFILE_BRANDING_FIELDS = ['label', 'shortLabel', 'description', 'presenceText'];
+const LOCAL_BRANDING_DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'branding');
 
 const SHARED_DASHBOARD_PAGES = [
   'overview', 'insights', 'appearance', 'modules', 'modulestudio', 'studio',
@@ -23,7 +30,7 @@ function presenceFor(suffix) {
   return host ? `${host} • ${suffix}` : `/help • ${suffix}`;
 }
 
-export const PROFILE_META = Object.freeze({
+const BASE_PROFILE_META = {
   mod: {
     key: 'mod',
     label: 'Moderation Bot',
@@ -49,6 +56,7 @@ export const PROFILE_META = Object.freeze({
     ]),
     moduleKeys: new Set([
       'moderation',
+      'approvals',
       'automod',
       'honeypot',
       'logging',
@@ -159,7 +167,44 @@ export const PROFILE_META = Object.freeze({
     moduleKeys: null,
     dashboardPages: null,
   },
-});
+};
+
+function cleanProfileText(value, max = 300) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+}
+
+export function applyProfileOverrides(base, overrides) {
+  const out = {};
+  for (const [key, meta] of Object.entries(base)) {
+    const raw = overrides && typeof overrides[key] === 'object' && !Array.isArray(overrides[key]) ? overrides[key] : null;
+    if (!raw) {
+      out[key] = meta;
+      continue;
+    }
+    const next = { ...meta };
+    for (const field of PROFILE_BRANDING_FIELDS) {
+      const value = cleanProfileText(raw[field]);
+      if (value) next[field] = value;
+    }
+    out[key] = next;
+  }
+  return out;
+}
+
+function loadProfileOverrides() {
+  const file = join(LOCAL_BRANDING_DIR, 'profiles.json');
+  if (!existsSync(file)) return {};
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch (error) {
+    console.warn(`[profiles] Ignoring branding/profiles.json: ${error.message}`);
+    return {};
+  }
+}
+
+export const PROFILE_META = Object.freeze(applyProfileOverrides(BASE_PROFILE_META, loadProfileOverrides()));
 
 export function activeProfileKey(override) {
   const raw = (override ?? process.env.BOT_PROFILE ?? 'all').trim().toLowerCase();

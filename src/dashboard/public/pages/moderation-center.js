@@ -410,14 +410,14 @@ function normalizePreset(raw) {
     reason: text(preset.reason),
     actions: actions.length > 0 ? actions : flagged,
     duration: preset.duration ?? preset.durationMs ?? null,
-    autoDelete: Boolean(preset.autoDelete ?? preset.deleteMessage),
-    dm: preset.dm ?? preset.notifyDm ?? preset.notify ?? true,
-    requiredRoles: arr(preset.requiredRoles ?? preset.moderatorRoles),
+    autoDelete: Boolean(preset.deleteMessage ?? preset.autoDelete),
+    dm: Boolean(preset.notifyUser ?? preset.dm ?? preset.notifyDm ?? preset.notify ?? true),
+    requiredRoles: arr(preset.modRoles ?? preset.requiredRoles ?? preset.moderatorRoles),
     exemptRoles: arr(preset.exemptRoles),
     requireApproval: Boolean(preset.requireApproval),
-    logChannel: preset.logChannel ?? preset.logChannelId ?? null,
-    warningPoints: int(preset.warningPoints ?? preset.points, 0),
-    escalation: Boolean(preset.escalation ?? preset.escalate),
+    logChannel: preset.logChannelId ?? preset.logChannel ?? null,
+    warningPoints: int(preset.points ?? preset.warningPoints, 0),
+    escalation: Boolean(preset.escalate ?? preset.escalation),
     enabled: preset.enabled !== false,
   };
 }
@@ -473,20 +473,21 @@ function formFromPreset(preset) {
 }
 
 function presetBody(form) {
+  const duration = form.duration.trim();
   return {
     name: form.name.trim(),
     description: form.description.trim(),
     reason: form.reason.trim(),
     actions: form.actions,
-    duration: form.duration.trim(),
-    autoDelete: form.autoDelete,
-    dm: form.dm,
-    requiredRoles: form.requiredRoles,
+    durationMs: duration ? parseDurationText(duration) : null,
+    deleteMessage: Boolean(form.autoDelete),
+    notifyUser: Boolean(form.dm),
+    modRoles: form.requiredRoles,
     exemptRoles: form.exemptRoles,
-    requireApproval: form.requireApproval,
-    logChannel: form.logChannel,
-    warningPoints: int(form.warningPoints, 0),
-    escalation: form.escalation,
+    requireApproval: Boolean(form.requireApproval),
+    logChannelId: form.logChannel || null,
+    points: int(form.warningPoints, 0),
+    escalate: Boolean(form.escalation),
   };
 }
 
@@ -1232,15 +1233,15 @@ function normalizeApproval(raw) {
 function normalizeApprovalConfig(raw) {
   const config = raw ?? {};
   return {
-    channel: config.channel ?? config.channelId ?? config.approvalChannel ?? null,
-    roles: arr(config.roles ?? config.approvalRoles),
-    standardApprovals: clamp(int(config.standardApprovals ?? config.standardRequired ?? 1, 1), 1, 5),
-    seriousApprovals: clamp(int(config.seriousApprovals ?? config.seriousRequired ?? 2, 2), 1, 5),
-    expiryHours: clamp(int(config.expiryHours ?? config.requestExpiryHours ?? 24, 24), 1, 720),
+    channel: config.channelId ?? config.channel ?? config.approvalChannel ?? null,
+    roles: arr(config.approvalRoles ?? config.roles),
+    standardApprovals: clamp(int(config.requiredApprovals ?? config.standardApprovals ?? config.standardRequired ?? 1, 1), 1, 5),
+    seriousApprovals: clamp(int(config.seriousRequiredApprovals ?? config.seriousApprovals ?? config.seriousRequired ?? 2, 2), 1, 5),
+    expiryHours: clamp(int(config.expirationHours ?? config.expiryHours ?? config.requestExpiryHours ?? 24, 24), 1, 336),
     reminderHours: clamp(int(config.reminderHours ?? config.reminderIntervalHours ?? 6, 6), 1, 168),
-    requireBans: config.requireBans !== false,
-    requireKicks: config.requireKicks !== false,
-    adminOverride: Boolean(config.adminOverride ?? config.allowAdminSelfApproval),
+    requireBans: Boolean(config.requireApprovalForBan ?? config.requireBans),
+    requireKicks: Boolean(config.requireApprovalForKick ?? config.requireKicks),
+    adminOverride: Boolean(config.allowSelfApprovalAdmin ?? config.adminOverride),
   };
 }
 
@@ -1271,15 +1272,15 @@ async function saveApprovalConfig(ctx, st) {
   ctx.refresh();
   try {
     const res = await ctx.put('/approvals/config', {
-      channel: st.config.channel,
-      roles: st.config.roles,
-      standardApprovals: st.config.standardApprovals,
-      seriousApprovals: st.config.seriousApprovals,
-      expiryHours: st.config.expiryHours,
+      channelId: st.config.channel || null,
+      approvalRoles: st.config.roles,
+      requiredApprovals: st.config.standardApprovals,
+      seriousRequiredApprovals: st.config.seriousApprovals,
+      expirationHours: st.config.expiryHours,
       reminderHours: st.config.reminderHours,
-      requireBans: st.config.requireBans,
-      requireKicks: st.config.requireKicks,
-      adminOverride: st.config.adminOverride,
+      requireApprovalForBan: st.config.requireBans,
+      requireApprovalForKick: st.config.requireKicks,
+      allowSelfApprovalAdmin: st.config.adminOverride,
     });
     if (res?.config) st.config = normalizeApprovalConfig(res.config);
     ctx.toast('Approval settings saved.', 'success');
@@ -1592,13 +1593,13 @@ function approvalSettings(ctx, st) {
     numberField({
       id: 'approval-expiry',
       label: 'Requests expire after',
-      hint: 'An unanswered request closes itself so the queue stays short.',
+      hint: 'An unanswered request closes itself so the queue stays short (max 14 days).',
       value: config.expiryHours,
       min: 1,
-      max: 720,
+      max: 336,
       disabled: st.busy,
       oninput: (e) => {
-        config.expiryHours = Number.isNaN(e.target.valueAsNumber) ? 24 : clamp(e.target.valueAsNumber, 1, 720);
+        config.expiryHours = Number.isNaN(e.target.valueAsNumber) ? 24 : clamp(e.target.valueAsNumber, 1, 336);
       },
     }),
     numberField({
@@ -1635,7 +1636,7 @@ function approvalSettings(ctx, st) {
 
 export const approvalRequestsPage = {
   key: 'approvals',
-  module: 'moderation',
+  module: 'approvals',
   label: 'Approval Requests',
   icon: 'shield-check',
   group: 'Safety',

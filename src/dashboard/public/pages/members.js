@@ -588,7 +588,7 @@ function profileRoles(st, profile) {
 function profilePunish(st, profile) {
   const presets = Array.isArray(st.presets) ? st.presets : [];
   const preset = presets.find((item) => String(item.id) === String(st.punishPresetId)) ?? null;
-  const needsApproval = Boolean(preset?.requiresApproval ?? preset?.approvalRequired ?? preset?.needsApproval);
+  const needsApproval = Boolean(preset?.requireApproval ?? preset?.requiresApproval ?? preset?.approvalRequired ?? preset?.needsApproval);
 
   const picker = h('select', {
     class: 'select',

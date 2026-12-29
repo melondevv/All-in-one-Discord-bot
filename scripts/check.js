@@ -2,7 +2,7 @@
 // Loads every feature, builds every slash command and tests the logic that is easy to get wrong.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1412,6 +1412,72 @@ await test('settings & updater: appearance presence, notification recipients and
   assert.equal(nextGuild.appearance.presence.type, 'Listening');
   assert.equal(nextGuild.appearance.presence.text, '{members} users');
 
+  // Switching one module off leaves every other module untouched.
+  assert.ok(Object.hasOwn(settings.MODULES, 'approvals'));
+  assert.equal(settings.MODULES.approvals.on, true);
+  const beforeModules = structuredClone(settings.getGuild(gid).modules);
+  const afterModules = settings.patchGuild(gid, { modules: { approvals: false } }).modules;
+  assert.equal(afterModules.approvals, false, 'approvals module can be switched off');
+  for (const key of Object.keys(settings.MODULES)) {
+    if (key === 'approvals') continue;
+    assert.equal(afterModules[key], beforeModules[key], `disabling approvals must not change ${key}`);
+  }
+  assert.equal(settings.moduleOn(gid, 'approvals'), false);
+  assert.equal(settings.moduleOn(gid, 'moderation'), true, 'moderation stays on when approvals are off');
+  const modMgr = await import('../src/module-manager.js');
+  assert.equal(modMgr.getModuleMeta('approvals')?.label, 'Approval requests');
+  assert.deepEqual(modMgr.checkDependencyImpact(gid, 'approvals', false).dependents, []);
+  assert.equal(modMgr.isModuleEnabled(gid, 'moderation'), true);
+  settings.patchGuild(gid, { modules: { approvals: true } });
+
+  // Approval settings use the canonical backend field names, so toggles persist both ways.
+  const approvals = await import('../src/approvals.js');
+  const savedApproval = approvals.saveApprovalConfig(gid, {
+    channelId: '100000000000000301',
+    approvalRoles: ['100000000000000302'],
+    requiredApprovals: 3,
+    seriousRequiredApprovals: 4,
+    expirationHours: 48,
+    reminderHours: 12,
+    requireApprovalForBan: true,
+    requireApprovalForKick: false,
+    allowSelfApprovalAdmin: true,
+  });
+  assert.equal(savedApproval.requiredApprovals, 3);
+  assert.equal(savedApproval.seriousRequiredApprovals, 4);
+  assert.equal(savedApproval.expirationHours, 48);
+  assert.equal(savedApproval.requireApprovalForBan, true);
+  assert.equal(savedApproval.requireApprovalForKick, false);
+  assert.equal(approvals.needsApproval(gid, 'ban'), true);
+  assert.equal(approvals.needsApproval(gid, 'kick'), false);
+  const offApproval = approvals.saveApprovalConfig(gid, { requireApprovalForBan: false });
+  assert.equal(offApproval.requireApprovalForBan, false, 'ban approval requirement can be switched off');
+  assert.equal(offApproval.requireApprovalForKick, false);
+  assert.equal(approvals.needsApproval(gid, 'ban'), false);
+
+  // Preset fields use the backend's names and booleans turn off cleanly.
+  const punishments = await import('../src/punishments.js');
+  const createdPreset = punishments.createPreset(gid, {
+    name: 'Approval toggle test',
+    reason: 'Testing',
+    actions: ['warn'],
+    requireApproval: true,
+    notifyUser: false,
+    deleteMessage: true,
+    points: 2,
+    modRoles: ['100000000000000303'],
+    logChannelId: '100000000000000304',
+  });
+  assert.equal(createdPreset.requireApproval, true);
+  assert.equal(createdPreset.notifyUser, false);
+  assert.equal(createdPreset.deleteMessage, true);
+  assert.equal(createdPreset.points, 2);
+  assert.deepEqual(createdPreset.modRoles, ['100000000000000303']);
+  const updatedPreset = punishments.updatePreset(gid, createdPreset.id, { requireApproval: false });
+  assert.equal(updatedPreset.requireApproval, false, 'require approval turns off');
+  assert.equal(updatedPreset.notifyUser, false, 'other preset flags stay as saved');
+  assert.equal(updatedPreset.deleteMessage, true);
+
   const nextBot = settings.patchBot({
     updater: {
       dmOwners: true,
@@ -1450,6 +1516,38 @@ await test('settings & updater: appearance presence, notification recipients and
   assert.deepEqual(sentTo.map((x) => x.id), ['100000000000000201', '100000000000000202']);
   assert.equal(channelMsgs.length, 1);
 
+  // Customizable update notification message templates.
+  assert.equal(upd.renderUpdateTemplate('Hi {bot}: {from} → {to} {unknown}', { bot: 'Melon', from: 'aaa', to: 'bbb' }), 'Hi Melon: aaa → bbb {unknown}');
+  assert.equal(upd.renderUpdateTemplate('  ', {}, 'fallback text'), 'fallback text');
+  assert.equal(upd.renderUpdateTemplate('x'.repeat(2500), {}, '').length, 2000);
+  settings.patchBot({
+    updater: {
+      dmOwners: true,
+      notifyUsers: ['100000000000000201'],
+      notifyChannel: null,
+      notifyTemplate: 'Ready {bot}: {from}->{to} {title} {url}',
+      appliedTemplate: 'Done {bot}: {from}->{to} ({trigger})',
+    },
+  });
+  const templateCfg = upd.getUpdaterConfig();
+  assert.equal(templateCfg.notifyTemplate, 'Ready {bot}: {from}->{to} {title} {url}');
+  assert.equal(templateCfg.appliedTemplate, 'Done {bot}: {from}->{to} ({trigger})');
+  sentTo.length = 0;
+  const templated = await upd.sendUpdateMessage(upd.renderUpdateTemplate(templateCfg.notifyTemplate, {
+    bot: 'Melon', from: 'aaa', to: 'bbb', title: 'Test title', url: 'https://example.test',
+  }), { cfg: templateCfg, client: fakeClient });
+  assert.equal(templated.sent, 1);
+  assert.equal(sentTo[0].content, 'Ready Melon: aaa->bbb Test title https://example.test');
+  settings.patchBot({
+    updater: {
+      dmOwners: true,
+      notifyUsers: ['100000000000000201', '100000000000000202'],
+      notifyChannel: '200000000000000201',
+      notifyTemplate: '',
+      appliedTemplate: '',
+    },
+  });
+
   // copyCodeTree preserves downstream custom files inside src/.
   const tmpRoot = mkdtempSync(join(tmpdir(), 'melon-tree-'));
   const srcTree = join(tmpRoot, 'incoming');
@@ -1463,6 +1561,83 @@ await test('settings & updater: appearance presence, notification recipients and
   copyCodeTree(srcTree, dstTree);
   assert.equal(readFileSync(join(dstTree, 'src', 'bot.js'), 'utf8'), 'new-bot');
   assert.equal(readFileSync(join(dstTree, 'src', 'hub-sync.js'), 'utf8'), 'custom-local', 'local custom file inside src/ preserved');
+
+  // Local override detection + preserve callback keep customised files (branding included).
+  writeFileSync(join(srcTree, 'src', 'branding-engine.js'), 'new-brand');
+  const dstPreserve = join(tmpRoot, 'live-preserve');
+  mkdirSync(join(dstPreserve, 'src'), { recursive: true });
+  writeFileSync(join(dstPreserve, 'src', 'bot.js'), 'old-bot');
+  writeFileSync(join(dstPreserve, 'src', 'branding-engine.js'), 'custom-brand');
+  copyCodeTree(srcTree, dstPreserve, { preserve: new Set(['src/branding-engine.js']) });
+  assert.equal(readFileSync(join(dstPreserve, 'src', 'bot.js'), 'utf8'), 'new-bot');
+  assert.equal(readFileSync(join(dstPreserve, 'src', 'branding-engine.js'), 'utf8'), 'custom-brand', 'preserved path is not overwritten');
+
+  const baseDir = join(tmpRoot, 'base');
+  const incDir = join(tmpRoot, 'incoming-cmp');
+  const liveDir = join(tmpRoot, 'live-cmp');
+  for (const dir of [baseDir, incDir, liveDir]) mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(baseDir, 'src', 'bot.js'), 'base-bot');
+  writeFileSync(join(baseDir, 'src', 'theme.js'), 'base-theme');
+  writeFileSync(join(incDir, 'src', 'bot.js'), 'new-bot');
+  writeFileSync(join(incDir, 'src', 'theme.js'), 'new-theme');
+  writeFileSync(join(incDir, 'src', 'new.js'), 'incoming-new');
+  writeFileSync(join(liveDir, 'src', 'bot.js'), 'base-bot');
+  writeFileSync(join(liveDir, 'src', 'theme.js'), 'custom-theme');
+  writeFileSync(join(liveDir, 'src', 'new.js'), 'local-new');
+  writeFileSync(join(liveDir, 'src', 'custom.js'), 'custom-only');
+  const incomingFiles = ['src/bot.js', 'src/theme.js', 'src/new.js', 'src/custom.js'];
+  const incomingHashes = upd.hashFiles(incDir, ['src/bot.js', 'src/theme.js', 'src/new.js']);
+  const baselineHashes = upd.hashFiles(baseDir, ['src/bot.js', 'src/theme.js']);
+  const overrides = upd.detectLocalOverrides({
+    rootDir: liveDir,
+    files: incomingFiles,
+    incomingHashes,
+    baselineHashes,
+    explicit: new Set(['src/custom.js']),
+  });
+  assert.deepEqual([...overrides].sort(), ['src/custom.js', 'src/new.js', 'src/theme.js']);
+  const noBaseline = upd.detectLocalOverrides({
+    rootDir: liveDir,
+    files: incomingFiles,
+    incomingHashes,
+    baselineHashes: null,
+    explicit: new Set(['src/custom.js']),
+  });
+  assert.deepEqual([...noBaseline], ['src/custom.js'], 'without a baseline only explicit preserve paths are kept');
+
+  // Preserved root branding/ overlay files: JSON defaults, CSS (sanitised) and safe asset lookup.
+  const brandEngine = await import('../src/branding-engine.js');
+  const brandDir = join(tmpRoot, 'branding-overlay');
+  mkdirSync(brandDir, { recursive: true });
+  writeFileSync(join(brandDir, 'branding.json'), JSON.stringify({
+    dashboardName: 'Jcrimzy Dashboard',
+    themeColor: '#0b0d14',
+    faviconUrl: '/local-branding/jcrimzy-avatar.png',
+    notASetting: 'ignored',
+  }));
+  const localBrand = brandEngine.localBrandingDefaults(brandDir);
+  assert.equal(localBrand.dashboardName, 'Jcrimzy Dashboard');
+  assert.equal(localBrand.themeColor, '#0b0d14');
+  assert.equal(localBrand.faviconUrl, '/local-branding/jcrimzy-avatar.png');
+  assert.equal('notASetting' in localBrand, false);
+  writeFileSync(join(brandDir, 'dashboard.css'), '@import "https://evil.example/x.css";\n:root { --void: #0b0d14; }');
+  const localCss = brandEngine.getLocalBrandingCss(brandDir);
+  assert.match(localCss, /--void: #0b0d14/);
+  assert.doesNotMatch(localCss, /@import/);
+  writeFileSync(join(brandDir, 'jcrimzy-avatar.png'), 'png');
+  assert.ok(brandEngine.getLocalBrandingFile('jcrimzy-avatar.png', brandDir));
+  assert.equal(brandEngine.getLocalBrandingFile('../config.js', brandDir), null);
+  assert.equal(brandEngine.getLocalBrandingFile('missing.png', brandDir), null);
+
+  // Profile branding overrides come from preserved branding/profiles.json.
+  const profiles = await import('../src/profiles.js');
+  const rebuiltProfiles = profiles.applyProfileOverrides(profiles.PROFILE_META, {
+    mod: { label: 'Jcrimzy Moderation', presenceText: 'jcrimzy.com • Moderation' },
+  });
+  assert.equal(rebuiltProfiles.mod.label, 'Jcrimzy Moderation');
+  assert.equal(rebuiltProfiles.mod.presenceText, 'jcrimzy.com • Moderation');
+  assert.equal(rebuiltProfiles.tickets.label, profiles.PROFILE_META.tickets.label);
+  assert.ok(rebuiltProfiles.mod.moduleKeys.has('honeypot'), 'overrides keep feature/module sets');
 
   // rollbackPendingUpdate restores pending.dbPath instead of hardcoding melon.db.
   const rbData = join(tmpRoot, 'data');
@@ -1499,7 +1674,6 @@ await test('settings & updater: appearance presence, notification recipients and
   assert.equal(dupNotify.alreadyNotified, true);
 
   // profiles.js & resolveDbPath preserve downstream profile DBs while keeping standalone installs on melon.db.
-  const profiles = await import('../src/profiles.js');
   const { resolveDbPath } = await import('../src/db.js');
   assert.equal(profiles.activeProfileKey(''), 'all');
   assert.equal(profiles.activeProfileKey('mod'), 'mod');
@@ -1527,13 +1701,24 @@ closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 
 await test('updater: local excluded files are kept', async () => {
-  const { excludedNames, PRESERVE_ENTRIES } = await import('../src/rollback.js');
+  const { excludedNames, excludedPaths, PRESERVE_ENTRIES } = await import('../src/rollback.js');
   const dir = mkdtempSync(join(tmpdir(), 'melon-exclude-'));
   const file = join(dir, 'exclude');
-  writeFileSync(file, '# comment\n\nnotes.md\n/private-dir/\n*.log\n!keep.md\nsub/file.txt\n  spaced.txt  \r\n');
+  writeFileSync(file, '# comment\n\nnotes.md\n/private-dir/\n*.log\n!keep.md\nsub/file.txt\n  spaced.txt  \r\nsrc/custom/file.js\n../up\n');
   assert.deepEqual(excludedNames(file), ['notes.md', 'private-dir', 'spaced.txt']);
+  assert.deepEqual(excludedPaths(file), ['notes.md', 'private-dir', 'sub/file.txt', 'spaced.txt', 'src/custom/file.js']);
   assert.deepEqual(excludedNames(join(dir, 'missing')), []);
-  for (const name of ['.env', '.git', 'data', 'node_modules']) assert.ok(PRESERVE_ENTRIES.has(name), name);
+  writeFileSync(join(dir, 'exclude2'), 'src/theme.js\ncustom-top-dir\n');
+  const roots = join(dir, 'root');
+  mkdirSync(join(roots, '.git', 'info'), { recursive: true });
+  writeFileSync(join(roots, '.git', 'info', 'exclude'), 'src/from-git.js\n');
+  writeFileSync(join(roots, '.melon-preserve'), 'src/theme.js\nbranding/extra.css\n');
+  const { preservedPathsFor, PRESERVE_FILE } = await import('../src/rollback.js');
+  assert.equal(PRESERVE_FILE, '.melon-preserve');
+  const preserved = preservedPathsFor(roots);
+  assert.ok(preserved.includes('src/theme.js') && preserved.includes('src/from-git.js') && preserved.includes('branding/extra.css'));
+  assert.deepEqual(excludedPaths(join(dir, 'exclude2')), ['src/theme.js', 'custom-top-dir']);
+  for (const name of ['.env', '.git', 'branding', 'data', 'node_modules']) assert.ok(PRESERVE_ENTRIES.has(name), name);
   rmSync(dir, { recursive: true, force: true });
 });
 

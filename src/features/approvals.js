@@ -244,7 +244,7 @@ export const approvalComponent = {
 export default {
   name: 'Ban Approvals',
   slot: 'shield-check',
-  module: 'moderation',
+  module: 'approvals',
   commands: [],
   components: approvalComponent,
 

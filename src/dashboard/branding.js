@@ -20,10 +20,10 @@ function safeTarget(raw) {
 }
 
 // Removes @import, outside url(...) targets, expression(), </style and javascript:.
-export function sanitizeCss(css) {
+export function sanitizeCss(css, limit = CSS_LIMIT) {
   let out = typeof css === 'string' ? css : '';
   if (!out) return '';
-  out = out.slice(0, CSS_LIMIT);
+  out = out.slice(0, limit);
   out = out.replace(/@import[^;{}]*(?:;|$)/gi, '');
   out = out.replace(/<\/style/gi, '');
   out = out.replace(/expression\s*\(/gi, '');

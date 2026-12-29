@@ -21,7 +21,7 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Starboard, scheduled announcements & custom slash commands:** highlight starred messages, schedule one-off or recurring announcements by timezone, and register per-server slash commands right from the dashboard.
 - **Embed builder, audit log & config templates:** build and preview rich embeds with link buttons, edit sent bot messages in place, review dashboard setting changes, and export/import server configs as JSON.
 - **Minecraft & social alerts:** live auto-updating Java/Bedrock Minecraft server status panels, `/mc` server and player lookups, keyless YouTube upload alerts, and optional Twitch live alerts.
-- **Auto-updater & owner health:** built-in supervisor with 1-click or scheduled GitHub updates (supports git clones, release archives, and instant GitHub push webhooks), customizable update notification recipients (pick specific users to DM and/or an optional channel), automatic SQLite backups, boot-crash rollback, and a live health/error log viewer.
+- **Auto-updater & owner health:** built-in supervisor with 1-click or scheduled GitHub updates (supports git clones, release archives, and instant GitHub push webhooks), customizable update notification recipients and message templates (pick specific users to DM and/or an optional channel), automatic SQLite backups, boot-crash rollback, and a live health/error log viewer.
 - **Role menus and color roles:** buttons, dropdowns, or reaction roles, "one role at a time" menus, menus only some members can use, and a one-click color menu with 10 name colors. The bot refuses to hand out roles with admin powers.
 - **Temporary roles:** `/temprole add` gives a role for a set time, like `7d`, and takes it away on its own, even across restarts.
 - **Auto threads:** every message in the channels you pick gets its own thread, for showcase, feedback or help channels.
@@ -295,6 +295,13 @@ YouTube sometimes blocks servers. If YouTube songs stop playing, update the YouT
   - Server admins can import their own copy in their colors from **Appearance**, or with `/emoji pack`.
   - Any single emoji can be swapped for any other.
 - **Per server:** admins pick their own colors and emojis on the **Appearance** page.
+- **Local branding that survives updates:** create a `branding/` folder in the bot's root directory (it is never overwritten by the updater):
+  - `branding/branding.json` sets default dashboard branding (`dashboardName`, `siteTitle`, `themeColor`, `faviconUrl`, footer links and the other Branding fields). Saved dashboard settings still override it.
+  - `branding/theme.json` sets the default dashboard theme (colors, appearance, animations; accepts an optional `basePreset`). Explicit themes and published customization themes still win.
+  - `branding/dashboard.css` adds extra dashboard CSS after `/theme.css`.
+  - `branding/profiles.json` overrides split-bot labels, descriptions and presence text (`label`, `shortLabel`, `description`, `presenceText` per profile).
+  - Put `faviconUrl`/`logoUrl` images in `branding/` and reference them as `/local-branding/<file>.png` (PNG, JPG, WebP or ICO).
+  - Archive updates also keep local edits to existing files (for example a restyled `app.css`): locally modified files are detected against the previous release and preserved, and extra paths can be listed one per line in `.melon-preserve` or `.git/info/exclude`.
 
 The line "Built on Melon by melondev.shop" stays in `/botinfo` and the dashboard footer.
 
@@ -354,6 +361,8 @@ Moderation commands are only shown to members with the matching permission. A se
 
 - **Data:** everything is stored in one SQLite file, `data/melon.db`. Back up the `data` folder to keep settings, cases, levels, schedules and giveaways.
 - **Built-in auto-updater:** `node index.js` runs under a lightweight supervisor, so updates and restarts work inside a single process (including Pterodactyl's Node.js egg). Open **Bot settings › Updates** (or run `/bot update`) to check and install updates in one click, or set `UPDATE_MODE=auto` for hands-free updates. **Be careful with `auto`:** your bot then downloads and runs whatever is pushed to the repository it follows (by default `melondevv/All-in-one-Discord-bot`), with access to your token and data, without you looking first. The default, `notify`, only tells you an update is ready. If you use `auto`, point `UPDATE_REPO` at your own fork and update that fork yourself. Before every update, Melon snapshots `data/melon.db` and `config.js` into `data/backups/`, installs changed dependencies, and automatically rolls back if the new build crashes during startup.
+- **Update notification settings:** in **Bot settings › Updates**, turn on **Send update notification DMs**, choose **Who receives update notifications** (or leave it empty to DM bot owners), optionally pick a channel under **Also post update notifications in a channel**, and customize the **Update notification message** / **Update installed message** templates with `{bot}`, `{from}`, `{to}`, `{title}`, `{url}`, `{repo}` and `{trigger}` placeholders. Use **Send test notification** to preview delivery.
+- **Archive update safety:** for archive installs, files that differ from the previous upstream release (local branding edits, custom styles and other local changes) are kept instead of overwritten, and the previous code is always available under `data/backups/`. Use the root `branding/` files above or `.melon-preserve` to guarantee a path survives every update.
 - **Instant push updates:** set `UPDATE_WEBHOOK_SECRET` in `.env` and add a GitHub repository webhook pointing to `<DASHBOARD_URL>/webhooks/github` (`application/json`, push events) to trigger updates seconds after you push.
 - **Manual update:** you can still run `git pull && npm install` and restart normally.
 - **Docker:** `git pull`, then `docker compose up -d --build`. The updater only notifies in Docker, because the code lives in the image.

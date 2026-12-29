@@ -134,6 +134,9 @@ export const MODULE_META = Object.freeze({
       'lock', 'unlock', 'role', 'temprole',
     ],
   }),
+  approvals: define('approvals', 'Approval requests', 'moderation', 'Punishment requests that wait for enough staff approvals before they run.', {
+    dependencies: ['moderation'],
+  }),
   automod: define('automod', 'Automod', 'moderation', 'Scam links, invites, bad words, spam, caps and mention limits, plus account-age checks.', {
     dependencies: ['moderation'], background: true,
   }),

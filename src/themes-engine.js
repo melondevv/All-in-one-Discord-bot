@@ -3,8 +3,13 @@
 // serves at /theme.css, so the Content Security Policy still holds: no @import, no scripts and
 // no outside URLs apart from images from Discord's CDN.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CSS_LIMIT, sanitizeCss } from './dashboard/branding.js';
 import { parseYaml, stringifyYaml } from './embed-yaml.js';
+
+const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 // ---- Limits and choices ---------------------------------------------------------------------
 
@@ -825,10 +830,9 @@ function deepFreeze(value) {
   return value;
 }
 
-export const THEME_PRESETS = deepFreeze(PRESETS);
 export const DEFAULT_THEME_ID = 'default';
 
-const DEFAULT_PRESET = PRESETS[0];
+let DEFAULT_PRESET = PRESETS[0];
 
 const clone = (value) => structuredClone(value);
 
@@ -1139,6 +1143,39 @@ export function validateThemeConfig(input) {
     animations,
   };
 }
+
+// Optional local default theme from `branding/theme.json`, kept across updates. It replaces the
+// built-in default preset; explicit presets and saved/published themes still win.
+function loadLocalDefaultTheme() {
+  const file = join(PROJECT_ROOT, 'branding', 'theme.json');
+  if (!existsSync(file)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const baseId = typeof raw.basePreset === 'string' ? normalizeId(raw.basePreset) : '';
+    const base = PRESETS.find((item) => item.id === baseId) ?? PRESETS[0];
+    return validateThemeConfig({ ...raw, id: base.id });
+  } catch (error) {
+    console.warn(`[theme] Ignoring branding/theme.json: ${error.message}`);
+    return null;
+  }
+}
+
+const localDefaultTheme = loadLocalDefaultTheme();
+if (localDefaultTheme) {
+  PRESETS[0] = {
+    id: 'default',
+    name: localDefaultTheme.name,
+    description: localDefaultTheme.description,
+    mode: localDefaultTheme.mode,
+    colors: localDefaultTheme.colors,
+    appearance: localDefaultTheme.appearance,
+    animations: localDefaultTheme.animations,
+  };
+  DEFAULT_PRESET = PRESETS[0];
+}
+
+export const THEME_PRESETS = deepFreeze(PRESETS);
 
 // ---- CSS compilation ------------------------------------------------------------------------
 

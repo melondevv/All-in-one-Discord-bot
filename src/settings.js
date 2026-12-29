@@ -139,6 +139,7 @@ const emojiSpecs = () => Object.fromEntries(Object.keys(SLOTS).map((key) => [key
 // Modules a server can switch on or off. `on` is the default for new servers.
 export const MODULES = {
   moderation: { label: 'Moderation', on: true },
+  approvals: { label: 'Approval requests', on: true },
   automod: { label: 'Automod', on: false },
   honeypot: { label: 'Honeypot trap', on: true },
   logging: { label: 'Logging', on: true },
@@ -193,6 +194,7 @@ export const BOT_PROFILES = Object.freeze({
 
 export const DEFAULT_MODULE_BOTS = Object.freeze({
   moderation: 'mod',
+  approvals: 'mod',
   automod: 'mod',
   honeypot: 'mod',
   logging: 'mod',
@@ -593,6 +595,8 @@ export const botSchema = {
     dmOwners: S.bool(false),
     notifyUsers: S.ids(25),
     notifyChannel: S.id(),
+    notifyTemplate: S.str('', 1800),
+    appliedTemplate: S.str('', 1800),
     quietHourUtc: S.int(-1, -1, 23),
   },
 };

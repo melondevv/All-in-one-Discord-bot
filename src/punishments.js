@@ -11,7 +11,7 @@ import { PermissionFlagsBits as P } from 'discord.js';
 import { initAdvancedDb } from './advanced-db.js';
 import { createApprovalRequest, needsApproval, recordCaseHistory } from './approvals.js';
 import { db, kv, sql } from './db.js';
-import { getGuild } from './settings.js';
+import { getGuild, moduleOn } from './settings.js';
 import { embed, theme } from './theme.js';
 import { auditReason, formatDuration, ID_RE, moderationBlock, truncate, UserError } from './util.js';
 import { markHandled, sendLog } from './features/logging.js';
@@ -574,6 +574,7 @@ export function checkPunishmentAuthority(
 // Whether the server's approval settings turn this punishment into a request. A moderator who cannot
 // act directly can still file a request when the server asks for one.
 function approvalRequired(guild, actorMember, actions, preset) {
+  if (!moduleOn(guild.id, 'approvals')) return false;
   if (preset?.requireApproval === true) return true;
   if (actions.includes('ban_request')) return true;
   const missing = missingPunishmentPermissions(actorMember, actions);

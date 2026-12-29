@@ -12,15 +12,15 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const RESTART_CODE = 75;
 export const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-// Plain top-level names listed in a git exclude file (local files kept out of the repository).
-// Comments, globs, negations and nested paths are skipped. A missing file gives no names.
-export function excludedNames(file) {
+// Plain relative paths listed in a git exclude file (local files kept out of the repository).
+// Comments, globs and negations are skipped. A missing file gives no paths.
+export function excludedPaths(file) {
   let text;
   try {
     text = readFileSync(file, 'utf8');
@@ -29,18 +29,42 @@ export function excludedNames(file) {
   }
   return text.split(/\r?\n/)
     .map((line) => line.trim().replace(/^\/+|\/+$/g, ''))
-    .filter((name) => name && !name.startsWith('#') && !/[*?[\]!/\\]/.test(name));
+    .filter((name) => name && !name.startsWith('#') && !/[*?[\]!\\]/.test(name))
+    .filter((name) => !name.split('/').some((part) => part === '..'))
+    .map((name) => name.split('/').filter((part) => part && part !== '.').join('/'))
+    .filter(Boolean);
 }
 
+// Top-level names only (used for extraction and entry skipping).
+export function excludedNames(file) {
+  return excludedPaths(file).filter((name) => !name.includes('/'));
+}
+
+// Names listed for local preservation: `.git/info/exclude` (git installs) and `.melon-preserve`
+// (one path per line, works for archive installs).
+export const PRESERVE_FILE = '.melon-preserve';
+export function preservedPathsFor(rootDir = ROOT) {
+  return [...new Set([
+    ...excludedPaths(join(rootDir, '.git', 'info', 'exclude')),
+    ...excludedPaths(join(rootDir, PRESERVE_FILE)),
+  ])];
+}
+
+const _localPreservedPaths = preservedPathsFor(ROOT);
+
 // Top-level entries untouched when swapping release files or rolling back: config, data,
-// dependencies, and anything the owner lists in .git/info/exclude.
+// dependencies, local branding overrides, and anything the owner lists as preserved.
 export const PRESERVE_ENTRIES = new Set([
   '.env',
   '.git',
+  'branding',
   'data',
   'node_modules',
-  ...excludedNames(join(ROOT, '.git', 'info', 'exclude')),
+  ..._localPreservedPaths.filter((name) => !name.includes('/')),
 ]);
+
+// Full relative paths (including nested ones) that updates keep untouched.
+export const PRESERVED_PATHS = new Set(_localPreservedPaths);
 
 export const pendingFilePath = (dataDir) => join(resolve(dataDir), 'updater-pending.json');
 export const rollbackReportPath = (dataDir) => join(resolve(dataDir), 'updater-rollback.json');
@@ -88,30 +112,39 @@ export function installDependencies(cwd = ROOT) {
 }
 
 // Copies every non-preserved entry from `fromDir` into `toDir`, merging directories file-by-file
-// so custom local files inside subdirectories (like src/) survive tarball updates.
-function mergeCopyEntry(src, dst) {
+// so custom local files inside subdirectories (like src/) survive tarball updates. `preserve` may
+// be a Set of relative paths or a predicate; matching files are left untouched.
+function shouldPreserve(preserve, rel) {
+  if (!preserve) return false;
+  return typeof preserve === 'function' ? Boolean(preserve(rel)) : Boolean(preserve.has?.(rel));
+}
+
+function mergeCopyEntry(src, dst, { fromRoot, preserve }) {
   const entries = readdirSync(src, { withFileTypes: true });
   mkdirSync(dst, { recursive: true });
   for (const entry of entries) {
     const childSrc = join(src, entry.name);
     const childDst = join(dst, entry.name);
     if (entry.isDirectory()) {
-      mergeCopyEntry(childSrc, childDst);
+      mergeCopyEntry(childSrc, childDst, { fromRoot, preserve });
     } else if (entry.isFile()) {
+      const rel = relative(fromRoot, childSrc).split(sep).join('/');
+      if (shouldPreserve(preserve, rel)) continue;
       mkdirSync(dirname(childDst), { recursive: true });
       copyFileSync(childSrc, childDst);
     }
   }
 }
 
-export function copyCodeTree(fromDir, toDir, { skipConfig = false } = {}) {
+export function copyCodeTree(fromDir, toDir, { skipConfig = false, preserve = null } = {}) {
   for (const entry of readdirSync(fromDir, { withFileTypes: true })) {
     if (PRESERVE_ENTRIES.has(entry.name)) continue;
     if (skipConfig && entry.name === 'config.js' && existsSync(join(toDir, 'config.js'))) continue;
     const src = join(fromDir, entry.name);
     const dst = join(toDir, entry.name);
+    if (shouldPreserve(preserve, entry.name)) continue;
     if (entry.isDirectory()) {
-      mergeCopyEntry(src, dst);
+      mergeCopyEntry(src, dst, { fromRoot: fromDir, preserve });
     } else {
       rmSync(dst, { recursive: true, force: true });
       cpSync(src, dst, { recursive: true });

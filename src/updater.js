@@ -25,6 +25,7 @@ import {
   clearRollbackReport,
   copyCodeTree,
   pendingFilePath,
+  PRESERVED_PATHS,
   PRESERVE_ENTRIES,
   readJsonFile,
   readRollbackReport,
@@ -195,6 +196,81 @@ function fileHash(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+// Hashes every path in `files` (relative POSIX paths) under `dir`.
+export function hashFiles(dir, files) {
+  const root = resolve(dir);
+  const out = {};
+  for (const rel of files ?? []) {
+    const full = resolve(root, ...String(rel).split('/'));
+    if (!full.startsWith(`${root}${sep}`) || !existsSync(full)) continue;
+    try {
+      out[rel] = fileHash(full);
+    } catch {
+      // Unreadable or vanished file: leave it out of the manifest.
+    }
+  }
+  return out;
+}
+
+// Files that the updater must keep instead of overwriting: anything the owner explicitly listed
+// (nested paths in .git/info/exclude), plus files that differ from both the previous upstream
+// release and the incoming one when a hash baseline is available.
+export function detectLocalOverrides({ rootDir = ROOT, files = [], incomingHashes = {}, baselineHashes = null, explicit = PRESERVED_PATHS } = {}) {
+  const root = resolve(rootDir);
+  const explicitSet = explicit instanceof Set ? explicit : new Set(explicit ?? []);
+  const keep = new Set();
+  for (const rel of files) {
+    const local = resolve(root, ...String(rel).split('/'));
+    if (!local.startsWith(`${root}${sep}`) || !existsSync(local)) continue;
+    const localHash = fileHash(local);
+    const incoming = incomingHashes[rel] ?? null;
+    if (incoming && localHash === incoming) continue;
+    if (explicitSet.has(rel)) {
+      keep.add(rel);
+      continue;
+    }
+    if (baselineHashes && typeof baselineHashes === 'object') {
+      const baseline = baselineHashes[rel] ?? null;
+      if (!baseline || localHash !== baseline) keep.add(rel);
+    }
+  }
+  return keep;
+}
+
+function isLocallyModified(rel, rootDir, baselineHashes) {
+  if (!baselineHashes || typeof baselineHashes !== 'object') return false;
+  const root = resolve(rootDir);
+  const full = resolve(root, ...String(rel).split('/'));
+  if (!full.startsWith(`${root}${sep}`) || !existsSync(full)) return false;
+  const baseline = baselineHashes[rel] ?? null;
+  return !baseline || fileHash(full) !== baseline;
+}
+
+// When an older install has a manifest without hashes, fetch the exact release it is running to
+// learn which local files were customised. Failure simply means no automatic baseline.
+async function fetchBaselineHashes(cfg, current, token) {
+  const ref = current?.sha || current?.tag;
+  if (!ref || current?.installType !== 'tarball') return null;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${cfg.repo}/tarball/${encodeURIComponent(ref)}`, {
+      headers: githubHeaders(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_TARBALL_BYTES) return null;
+    const dir = mkdtempSync(join(tmpdir(), 'melon-baseline-'));
+    try {
+      const files = extractTarGz(buf, dir);
+      return hashFiles(dir, files);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {
+    return null;
+  }
+}
+
 function git(args, { cwd = ROOT, token = null } = {}) {
   const full = [];
   if (token) {
@@ -248,6 +324,8 @@ export function getUpdaterConfig() {
     dmOwners: saved.dmOwners,
     notifyUsers: saved.notifyUsers ?? [],
     notifyChannel: saved.notifyChannel ?? null,
+    notifyTemplate: saved.notifyTemplate ?? '',
+    appliedTemplate: saved.appliedTemplate ?? '',
     quietHourUtc: saved.quietHourUtc,
     webhookConfigured: Boolean(process.env.UPDATE_WEBHOOK_SECRET),
     tokenConfigured: Boolean(process.env.UPDATE_TOKEN),
@@ -379,6 +457,14 @@ export function resolveUpdateRecipients(cfg = getUpdaterConfig(), client = state
   return [...new Set(client?.owners ?? [])];
 }
 
+// Renders a configurable update notification template. Empty leaves the default text; unknown
+// placeholders are kept as typed so mistakes are visible, and Discord's 2000-character limit holds.
+export function renderUpdateTemplate(template, vars = {}, fallback = '') {
+  const source = typeof template === 'string' && template.trim() ? template : String(fallback ?? '');
+  const out = source.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(vars, key) ? String(vars[key] ?? '') : match));
+  return out.slice(0, 2000);
+}
+
 export async function sendUpdateMessage(text, { cfg = getUpdaterConfig(), client = state.client } = {}) {
   const result = { attempted: 0, sent: 0, failed: 0, channelSent: false };
   if (!client) return result;
@@ -428,7 +514,16 @@ export async function sendTestUpdateNotification() {
   }
   const botName = brand().name || 'Melon';
   const current = getCurrentBuild();
-  const text = `Test update notification for **${botName}** (\`v${current.version}\` · \`${current.label}\`). You will receive a message here when a new update is ready.`;
+  const fallback = `Test update notification for **${botName}** (\`v${current.version}\` · \`${current.label}\`). You will receive a message here when a new update is ready.`;
+  const text = renderUpdateTemplate(cfg.notifyTemplate, {
+    bot: botName,
+    from: current.label,
+    to: 'new-version',
+    title: 'Test update title',
+    url: `https://github.com/${cfg.repo}`,
+    repo: cfg.repo,
+    trigger: 'test',
+  }, fallback);
   const res = await sendUpdateMessage(text, { cfg, client: state.client });
   if (res.sent === 0 && !res.channelSent) {
     throw new UserError('Could not deliver the test notification. Make sure the bot shares a server with the selected user(s) and their DMs are open, or check the notification channel permissions.');
@@ -439,12 +534,22 @@ export async function sendTestUpdateNotification() {
 export async function notifyOwners(check, { client = state.client } = {}) {
   if (!client || !check?.available || !check.latest?.ref) return { skipped: true };
   if (kv.get('updater:notifiedRef') === check.latest.ref) return { alreadyNotified: true };
+  const cfg = getUpdaterConfig();
   const botName = brand().name || 'Melon';
   const headline = `A new GitHub update is available for **${botName}**: \`${check.current.label}\` → \`${check.latest.label}\``;
   const detail = check.latest.title ? `\n> ${check.latest.title}` : '';
   const link = check.latest.url ? `\n${check.latest.url}` : '';
-  const text = `${headline}${detail}${link}\nRun \`/bot update\` or open **Bot settings → Updates** in the dashboard to install it.`;
-  const res = await sendUpdateMessage(text, { client });
+  const fallback = `${headline}${detail}${link}\nRun \`/bot update\` or open **Bot settings → Updates** in the dashboard to install it.`;
+  const text = renderUpdateTemplate(cfg.notifyTemplate, {
+    bot: botName,
+    from: check.current.label,
+    to: check.latest.label,
+    title: check.latest.title || '',
+    url: check.latest.url || '',
+    repo: cfg.repo,
+    trigger: '',
+  }, fallback);
+  const res = await sendUpdateMessage(text, { cfg, client });
   if (res.sent > 0 || res.channelSent) {
     kv.set('updater:notifiedRef', check.latest.ref);
   }
@@ -453,10 +558,20 @@ export async function notifyOwners(check, { client = state.client } = {}) {
 
 async function notifyOwnersApplied(fromLabel, toLabel, url, trigger) {
   if (!state.client) return;
+  const cfg = getUpdaterConfig();
   const botName = brand().name || 'Melon';
   const link = url ? `\n${url}` : '';
-  const text = `Updated **${botName}** from \`${fromLabel}\` → \`${toLabel}\` (${trigger}). Restarting now!${link}`;
-  await sendUpdateMessage(text);
+  const fallback = `Updated **${botName}** from \`${fromLabel}\` → \`${toLabel}\` (${trigger}). Restarting now!${link}`;
+  const text = renderUpdateTemplate(cfg.appliedTemplate, {
+    bot: botName,
+    from: fromLabel,
+    to: toLabel,
+    title: '',
+    url: url || '',
+    repo: cfg.repo,
+    trigger,
+  }, fallback);
+  await sendUpdateMessage(text, { cfg });
 }
 
 export async function checkForUpdates({ notify = false } = {}) {
@@ -706,24 +821,51 @@ export async function applyUpdate({ force = false, trigger = 'manual' } = {}) {
           pending.codeBackupDir = codeBackupDir;
 
           const existingBefore = new Set(listFilesRecursive(ROOT));
-          const previousManifest = readJsonFile(MANIFEST_PATH)?.files ?? [];
+          const previousManifest = readJsonFile(MANIFEST_PATH) ?? {};
+          const previousFiles = previousManifest.files ?? [];
           const newSet = new Set(extracted);
           pending.addedFiles = extracted.filter((rel) => !existingBefore.has(rel));
+
+          const incomingHashes = hashFiles(staging, extracted);
+          const baselineHashes = previousManifest.hashes && typeof previousManifest.hashes === 'object'
+            ? previousManifest.hashes
+            : await fetchBaselineHashes(cfg, current, token);
+          const preserved = detectLocalOverrides({
+            rootDir: ROOT,
+            files: extracted,
+            incomingHashes,
+            baselineHashes,
+            explicit: PRESERVED_PATHS,
+          });
 
           writeJsonFile(pendingFilePath(dataDir), pending);
           mutated = true;
 
           // Remove files that belonged to the previous managed release and were deleted upstream.
-          for (const oldRel of previousManifest) {
+          for (const oldRel of previousFiles) {
             if (newSet.has(oldRel) || oldRel === 'config.js') continue;
             const top = oldRel.split('/')[0];
-            if (PRESERVE_ENTRIES.has(top)) continue;
+            if (PRESERVE_ENTRIES.has(top) || PRESERVED_PATHS.has(oldRel)) continue;
+            if (isLocallyModified(oldRel, ROOT, baselineHashes)) continue;
             const target = resolve(ROOT, ...oldRel.split('/'));
             if (target.startsWith(`${ROOT}${sep}`)) rmSync(target, { force: true });
           }
 
-          copyCodeTree(staging, ROOT, { skipConfig: true });
-          writeJsonFile(MANIFEST_PATH, { updatedAt: Date.now(), ref: latest.ref, files: extracted });
+          if (preserved.size) {
+            const list = [...preserved].sort();
+            console.log(`[updater] Keeping ${list.length} locally modified file${list.length === 1 ? '' : 's'}: ${list.slice(0, 12).join(', ')}${list.length > 12 ? '…' : ''}`);
+            kv.set('updater:preserved', { at: Date.now(), files: list });
+          } else {
+            kv.set('updater:preserved', null);
+          }
+          copyCodeTree(staging, ROOT, { skipConfig: true, preserve: preserved });
+          writeJsonFile(MANIFEST_PATH, {
+            updatedAt: Date.now(),
+            ref: latest.ref,
+            files: extracted,
+            hashes: incomingHashes,
+            preserved: [...preserved].sort(),
+          });
           kv.set('updater:installed', {
             sha: cfg.channel === 'main' ? latest.ref : null,
             tag: latest.tag,
@@ -887,6 +1029,7 @@ export function getUpdaterState() {
     lastError: state.lastError,
     rollback: readRollbackReport(dataDir),
     backups: listBackups(),
+    preservedFiles: kv.get('updater:preserved')?.files ?? [],
     supervised: process.env.MELON_SUPERVISED === '1',
   };
 }

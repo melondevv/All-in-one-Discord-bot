@@ -13,13 +13,19 @@
 // third-party host beyond Discord's CDN.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { basename, join } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ActivityType, DiscordAPIError } from 'discord.js';
 import config from '../config.js';
 import { dataDir, kv } from './db.js';
 import { getScopeConfig, publishConfig, saveDraft } from './customization-store.js';
+import { sanitizeCss } from './dashboard/branding.js';
 import { SettingsError } from './settings.js';
 import { dashboardPort, UserError } from './util.js';
+
+// Root-level `branding/` files are local overrides that the updater never overwrites.
+export const LOCAL_BRANDING_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)), 'branding');
+const LOCAL_CSS_LIMIT = 200_000;
 
 const VERSION = (() => {
   try {
@@ -93,6 +99,8 @@ function checkUrl(value, path, { httpsOnly = true, max = 500 } = {}) {
 const CDN_IMAGE = /^https:\/\/cdn\.discordapp\.com\/[^\s<>"'`\\]+$/i;
 // An image uploaded through the asset store. The name is fixed per slot, never user input.
 const LOCAL_IMAGE = /^\/branding\/(?:logo|favicon|login-logo|login-bg|og-image)\.(?:png|jpg|jpeg|webp|ico)$/;
+// A same-origin static image, either from the public folder or a preserved branding/ file.
+const LOCAL_STATIC_IMAGE = /^\/(?:local-branding\/)?[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpg|jpeg|webp|ico)$/i;
 
 // Images may only come from Discord's CDN or from this site's own upload folder. No other host,
 // and never a data: URL, because the dashboard's CSP allows nothing else.
@@ -101,8 +109,9 @@ function checkImageUrl(value, path) {
   const clean = value.trim();
   if (!clean) return '';
   if (LOCAL_IMAGE.test(clean)) return clean;
+  if (LOCAL_STATIC_IMAGE.test(clean) && !clean.includes('..')) return clean;
   if (CDN_IMAGE.test(clean) && clean.length <= 500) return clean;
-  fail(path, 'must be an https link on cdn.discordapp.com or an uploaded /branding/ image');
+  fail(path, 'must be an https link on cdn.discordapp.com, an uploaded /branding/ image or a local image');
 }
 
 const checkColor = (value, path) =>
@@ -218,10 +227,60 @@ export function validateBrandingConfig(input) {
   return out;
 }
 
+// Optional local defaults from `branding/branding.json`, kept across updates. Saved dashboard
+// settings still take priority over these.
+export function localBrandingDefaults(dir = LOCAL_BRANDING_DIR) {
+  const file = join(dir, 'branding.json');
+  if (!existsSync(file)) return {};
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    console.warn(`[branding] Ignoring branding/branding.json: ${error.message}`);
+    return {};
+  }
+  if (!isObject(raw)) return {};
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const check = BRANDING_CHECKS[key];
+    if (!check) continue;
+    try {
+      out[key] = check(value, key);
+    } catch (error) {
+      console.warn(`[branding] Ignoring branding/branding.json (${error.message})`);
+    }
+  }
+  return out;
+}
+
+// Extra same-origin CSS from `branding/dashboard.css`, served after /theme.css at /custom.css.
+export function getLocalBrandingCss(dir = LOCAL_BRANDING_DIR) {
+  const file = join(dir, 'dashboard.css');
+  if (!existsSync(file)) return '';
+  try {
+    const raw = readFileSync(file, 'utf8');
+    if (!raw.trim()) return '';
+    if (raw.length > LOCAL_CSS_LIMIT) console.warn(`[branding] branding/dashboard.css is larger than ${LOCAL_CSS_LIMIT} bytes; extra CSS was trimmed.`);
+    return sanitizeCss(raw, LOCAL_CSS_LIMIT).trim();
+  } catch (error) {
+    console.warn(`[branding] Could not read branding/dashboard.css: ${error.message}`);
+    return '';
+  }
+}
+
+// Resolves a file inside the preserved root `branding/` directory, never outside it.
+export function getLocalBrandingFile(name, dir = LOCAL_BRANDING_DIR) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name.includes('..')) return null;
+  const root = resolve(dir);
+  const full = resolve(root, name);
+  if (!full.startsWith(`${root}${sep}`)) return null;
+  return existsSync(full) ? full : null;
+}
+
 // Stored data is re-checked field by field: a bad or outdated value falls back to its default
 // instead of breaking the page.
 function loadBranding(stored) {
-  const branding = brandingDefaults();
+  const branding = { ...brandingDefaults(), ...localBrandingDefaults() };
   for (const [key, value] of Object.entries(stored)) {
     const check = BRANDING_CHECKS[key];
     if (!check) continue;
@@ -606,7 +665,9 @@ export function renderDashboardHtml(baseHtml, { branding, theme, maintenance, pu
   tags.push(`<meta property="og:title" content="${escapeHtml(ogTitle)}">`);
   if (ogDescription) tags.push(`<meta property="og:description" content="${escapeHtml(ogDescription)}">`);
   if (ogImage) tags.push(`<meta property="og:image" content="${escapeHtml(ogImage)}">`);
-  tags.push('<link rel="stylesheet" href="/theme.css">');
+  if (!/<link\b[^>]*href=["']\/theme\.css["']/i.test(String(baseHtml ?? ''))) {
+    tags.push('<link rel="stylesheet" href="/theme.css">');
+  }
   tags.push(`<link rel="license" href="${LICENSE_URL}" title="GNU GPL-3.0">`);
   if (b.faviconUrl) tags.push(`<link rel="icon" href="${escapeHtml(b.faviconUrl)}">`);
 

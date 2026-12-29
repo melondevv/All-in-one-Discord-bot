@@ -1,6 +1,7 @@
 // Web dashboard: Discord login, the settings API, and the dashboard app itself.
 // Runs in the same process as the bot so it can read live server data.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -14,7 +15,14 @@ import { sanitizeCss } from './branding.js';
 import { applyPermissionPlan, channelPermissions } from './permissions.js';
 import { diffSettings, exportGuildSettings, importGuildSettings, listAudit, recordAudit } from '../audit.js';
 import { applyPresence } from '../bot.js';
-import { saveBotBrandingConfig, stopPresenceRotator } from '../branding-engine.js';
+import {
+  getBrandingConfig,
+  getLocalBrandingCss,
+  getLocalBrandingFile,
+  renderDashboardHtml,
+  saveBotBrandingConfig,
+  stopPresenceRotator,
+} from '../branding-engine.js';
 import { renderRankCard, renderWelcomeCard } from '../cards.js';
 import { initAdvancedDb } from '../advanced-db.js';
 import { sql } from '../db.js';
@@ -64,6 +72,13 @@ const PASS_COOKIE = 'melon_pass';
 const PASS_TTL = 30 * 86_400_000;
 const SESSION_TTL = 7 * 86_400_000;
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
+const INDEX_HTML = (() => {
+  try {
+    return readFileSync(fileURLToPath(new URL('./public/index.html', import.meta.url)), 'utf8');
+  } catch {
+    return null;
+  }
+})();
 const ICONS_FILE = fileURLToPath(new URL('../icons.js', import.meta.url));
 const EMBED_YAML_FILE = fileURLToPath(new URL('../embed-yaml.js', import.meta.url));
 const TEMPLATE_EXPR_FILE = fileURLToPath(new URL('../template-expr.js', import.meta.url));
@@ -1253,9 +1268,17 @@ export function startDashboard(client) {
 
   // ---- The dashboard app ----------------------------------------------------------------------
   // Owner-added CSS, served as a normal same-origin stylesheet after the gate and cleaned of
-  // anything that would load another site or escape the stylesheet.
+  // anything that would load another site or escape the stylesheet. A preserved branding/ file is
+  // appended last so custom branding survives updates.
   app.get('/custom.css', (req, res) => {
-    res.set({ 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' }).send(sanitizeCss(getBot().dashboard.css));
+    const css = [sanitizeCss(getBot().dashboard.css), getLocalBrandingCss()].filter(Boolean).join('\n');
+    res.set({ 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' }).send(css);
+  });
+  // Images saved in the preserved root branding/ directory.
+  app.get('/local-branding/:file', (req, res) => {
+    const full = getLocalBrandingFile(req.params.file);
+    if (!full || !/\.(?:png|jpe?g|webp|ico)$/i.test(full)) return res.status(404).type('text/plain').send('Not found');
+    return res.set('Cache-Control', 'no-cache').sendFile(full);
   });
   app.get('/icons.js', (req, res) => res.type('text/javascript').sendFile(ICONS_FILE));
   app.get('/embed-yaml.js', (req, res) => res.type('text/javascript').sendFile(EMBED_YAML_FILE));
@@ -1265,6 +1288,10 @@ export function startDashboard(client) {
   app.use(express.static(PUBLIC_DIR, { index: false, setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
   app.use((req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/auth/')) return next();
+    if (INDEX_HTML) {
+      const html = renderDashboardHtml(INDEX_HTML, { branding: getBrandingConfig(), publicUrl: process.env.DASHBOARD_URL || '' });
+      return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(html);
+    }
     return res.sendFile('index.html', { root: PUBLIC_DIR, headers: { 'Cache-Control': 'no-cache' } });
   });
 
