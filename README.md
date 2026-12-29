@@ -8,6 +8,7 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 
 - **Moderation:** ban (including temporary bans), kick, timeout, warn, purge, slowmode, lock and role commands. Every action gets a numbered case, and members can get a DM explaining why.
 - **Automod:** blocks known scam and phishing links (a shared list of over 20,000 domains, kept up to date), and deletes invites, links (with an allow list), banned words, mass mentions, all caps and spam. It can warn or time out offenders and kick brand-new accounts.
+- **Honeypot trap:** creates a decoy channel (like `#dont-send-messages`) with a warning embed to catch compromised accounts and spam bots. Anyone who sends a message there is automatically softbanned (or kicked/timed out/banned), has their recent spam messages purged across the server, and receives a DM explaining how to reset their password and enable 2FA along with a rejoin server invite. Configure it on the dashboard or with `/honeypot setup`.
 - **Logging:** deleted and edited messages, joins and leaves, role and nickname changes, bans and voice activity, sent to the channels you pick.
 - **Welcome:** welcome and goodbye messages with placeholders (including `{inviter}` as a plain display name without pinging, and `{invites}`), optional PNG welcome banners in your server's theme colors, a welcome DM, and roles for new members and bots.
 - **Invite tracker:** tracks which invite (or vanity URL) each new member used, counts regular joins, leaves and new ("fake") accounts, logs joins to the log channel, grants invite reward roles, and provides `/invites stats`, `/invites leaderboard` and `/invites reset`. Requires the **Manage Server** permission (included in the invite link; uses the non-privileged `GuildInvites` intent).
@@ -20,8 +21,8 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Starboard, scheduled announcements & custom slash commands:** highlight starred messages, schedule one-off or recurring announcements by timezone, and register per-server slash commands right from the dashboard.
 - **Embed builder, audit log & config templates:** build and preview rich embeds with link buttons, edit sent bot messages in place, review dashboard setting changes, and export/import server configs as JSON.
 - **Minecraft & social alerts:** live auto-updating Java/Bedrock Minecraft server status panels, `/mc` server and player lookups, keyless YouTube upload alerts, and optional Twitch live alerts.
-- **Auto-updater & owner health:** built-in supervisor with 1-click or scheduled GitHub updates (supports git clones, release archives, and instant GitHub push webhooks), automatic SQLite backups, boot-crash rollback, and a live health/error log viewer.
-- **Role menus and color roles:** buttons or a dropdown, "one role at a time" menus, menus only some members can use, and a one-click color menu with 10 name colors. The bot refuses to hand out roles with admin powers.
+- **Auto-updater & owner health:** built-in supervisor with 1-click or scheduled GitHub updates (supports git clones, release archives, and instant GitHub push webhooks), customizable update notification recipients (pick specific users to DM and/or an optional channel), automatic SQLite backups, boot-crash rollback, and a live health/error log viewer.
+- **Role menus and color roles:** buttons, dropdowns, or reaction roles, "one role at a time" menus, menus only some members can use, and a one-click color menu with 10 name colors. The bot refuses to hand out roles with admin powers.
 - **Temporary roles:** `/temprole add` gives a role for a set time, like `7d`, and takes it away on its own, even across restarts.
 - **Auto threads:** every message in the channels you pick gets its own thread, for showcase, feedback or help channels.
 - **Event announcements:** posts when a Discord event is created, a reminder before it starts, and when it starts, with an optional role ping.
@@ -309,7 +310,7 @@ The line "Built on Melon by melondev.shop" stays in `/botinfo` and the dashboard
 | Giveaways | `/giveaway start` `/giveaway end` `/giveaway reroll` `/giveaway list` |
 | Temp voice | `/voice lock` `/voice unlock` `/voice limit` `/voice rename` `/voice kick` `/voice claim` |
 | Community | `/suggest` `/sticky create` `/sticky remove` `/invites stats` `/invites leaderboard` `/invites reset` `/verify` `/apply` `/birthday` `/badges` `/solved` |
-| Support & Safety | `/modmail` `/report` `/appeal` `/punish` `/lockdown` `/shield` + right-click `Punish`, `Report Message`, `Report User` |
+| Support & Safety | `/honeypot setup` `/honeypot post` `/honeypot status` `/honeypot disable` `/modmail` `/report` `/appeal` `/punish` `/lockdown` `/shield` + right-click `Punish`, `Report Message`, `Report User` |
 | Minecraft | `/mc status` `/mc player` |
 | Fun | `/8ball` `/coinflip` `/roll` `/rps` `/choose` |
 | Games | `/game wordle` `/game hangman` `/game scramble` `/game minesweeper` `/game 2048` `/game memory` `/game battleship` `/game blackjack` `/game highlow` `/game tictactoe` `/game connect4` `/game werewolf` `/game imposter` |
@@ -344,6 +345,8 @@ Moderation commands are only shown to members with the matching permission. A se
 | `UPDATE_INTERVAL` | No | Polling interval in minutes (1–1440). Default: `15` on `main`, `360` on `releases`. |
 | `UPDATE_TOKEN` | No | Optional GitHub token for private forks or higher API rate limits. |
 | `UPDATE_WEBHOOK_SECRET` | No | Enables signed instant push updates at `POST <DASHBOARD_URL>/webhooks/github`. |
+| `HUB_BOT_KEY` | No | Optional shared secret for trusted reverse-proxy / embedded dashboard authentication. |
+| `HUB_URL` | No | Optional host origin fallback when running behind a trusted hub proxy without `DASHBOARD_URL`. |
 | `TWITCH_CLIENT_ID` | For Twitch alerts | Twitch Developer application Client ID (YouTube alerts need no API keys). |
 | `TWITCH_CLIENT_SECRET` | For Twitch alerts | Twitch Developer application Client Secret. |
 

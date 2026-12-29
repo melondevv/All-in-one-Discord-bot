@@ -137,6 +137,10 @@ export const MODULE_META = Object.freeze({
   automod: define('automod', 'Automod', 'moderation', 'Scam links, invites, bad words, spam, caps and mention limits, plus account-age checks.', {
     dependencies: ['moderation'], background: true,
   }),
+  honeypot: define('honeypot', 'Honeypot trap', 'moderation', 'Decoy channel that traps compromised accounts, purges spam, and sends a recovery DM.', {
+    dependencies: ['moderation'],
+    commands: ['honeypot'],
+  }),
   logging: define('logging', 'Logging', 'moderation', 'Log channels for messages, members, moderation, roles and voice.', {}),
   welcome: define('welcome', 'Welcome', 'community', 'Join and leave messages, welcome cards and automatic roles for new members.', {}),
   invites: define('invites', 'Invite tracker', 'community', 'Tracks who invited each member, fake joins and invite rewards.', {

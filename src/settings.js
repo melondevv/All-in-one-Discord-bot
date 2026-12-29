@@ -139,6 +139,7 @@ const emojiSpecs = () => Object.fromEntries(Object.keys(SLOTS).map((key) => [key
 export const MODULES = {
   moderation: { label: 'Moderation', on: true },
   automod: { label: 'Automod', on: false },
+  honeypot: { label: 'Honeypot trap', on: true },
   logging: { label: 'Logging', on: true },
   welcome: { label: 'Welcome', on: true },
   invites: { label: 'Invite tracker', on: true },
@@ -174,7 +175,7 @@ export const MODULES = {
 // Never includes 'staff', 'bot', 'permissions', or settings import/export.
 export const STAFF_PAGE_KEYS = [
   'overview', 'insights', 'appearance', 'modules', 'audit',
-  'moderation', 'automod', 'logging',
+  'moderation', 'automod', 'honeypot', 'logging',
   'welcome', 'invites', 'leveling', 'starboard', 'rolemenus', 'suggestions', 'autoresponder',
   'autothreads', 'events', 'counting', 'customcommands', 'alerts',
   'embeds', 'schedules', 'minecraft', 'music', 'tickets', 'tempvoice', 'stats', 'games',
@@ -185,7 +186,15 @@ export const STAFF_PAGE_KEYS = [
 
 export const guildSchema = {
   modules: Object.fromEntries(Object.entries(MODULES).map(([key, m]) => [key, S.bool(m.on)])),
-  appearance: { colors: colorSpecs(), emojis: emojiSpecs() },
+  appearance: {
+    colors: colorSpecs(),
+    emojis: emojiSpecs(),
+    presence: {
+      status: S.pick('', ['', 'online', 'idle', 'dnd', 'invisible']),
+      type: S.pick('', ['', 'Playing', 'Listening', 'Watching', 'Competing', 'Custom']),
+      text: S.str('', 128),
+    },
+  },
   moderation: {
     dmOnAction: S.bool(true),
     requireReason: S.bool(false),
@@ -204,6 +213,32 @@ export const guildSchema = {
     minAccountAgeDays: S.int(0, 0, 365),
     exemptRoles: S.ids(),
     exemptChannels: S.ids(),
+  },
+  honeypot: {
+    channel: S.id(),
+    channelName: S.str('dont-send-messages', 100, 1),
+    messageId: S.id(),
+    action: S.pick('softban', ['softban', 'kick', 'timeout', 'ban']),
+    deleteMessageSeconds: S.int(86_400, 0, 604_800),
+    timeoutMinutes: S.int(60, 1, 40_320),
+    sendDm: S.bool(true),
+    includeInvite: S.bool(true),
+    inviteUrl: S.url(),
+    dmTitle: S.str('You were {action} from {server}', 256, 1),
+    dmMessage: S.str(
+      'You sent a message in **#{channel}**, which is an automated honeypot trap channel for compromised and spam accounts.\n\nIf your account was hacked (for example, sending fake giveaway images or scam links), please **reset your Discord password**, **enable 2FA**, and check your **Authorized Apps** before rejoining.',
+      2000,
+      1,
+    ),
+    embedTitle: S.str('DO NOT SEND MESSAGES HERE', 256, 1),
+    embedDescription: S.str(
+      'This channel is an automated **compromised account trap (honeypot)**.\n\n**Anyone who sends a message here will be immediately softbanned** (removed from the server and recent messages purged) to stop hacked accounts and spam bots.\n\nIf you are a real human, do **not** type anything in this channel.',
+      2000,
+      1,
+    ),
+    ignoreStaff: S.bool(true),
+    exemptRoles: S.ids(),
+    logChannel: S.id(),
   },
   logging: {
     channel: S.id(),
@@ -372,7 +407,7 @@ export const guildSchema = {
         title: S.str('Pick your roles', 256, 1),
         description: S.str('Click a button to add or remove a role.', 2000),
         messageId: S.id(),
-        style: S.pick('buttons', ['buttons', 'dropdown']),
+        style: S.pick('buttons', ['buttons', 'dropdown', 'reactions']),
         single: S.bool(false),
         requiredRole: S.id(),
         roles: S.list({ role: S.id(), label: S.str('', 80), emoji: S.emoji() }, 25),
@@ -511,6 +546,8 @@ export const botSchema = {
     intervalMinutes: S.int(0, 0, 1440),
     deferDuringMusic: S.bool(true),
     dmOwners: S.bool(false),
+    notifyUsers: S.ids(25),
+    notifyChannel: S.id(),
     quietHourUtc: S.int(-1, -1, 23),
   },
 };

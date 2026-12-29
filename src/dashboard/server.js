@@ -13,8 +13,11 @@ import { sanitizeCss } from './branding.js';
 import { applyPermissionPlan, channelPermissions } from './permissions.js';
 import { diffSettings, exportGuildSettings, importGuildSettings, listAudit, recordAudit } from '../audit.js';
 import { applyPresence } from '../bot.js';
+import { saveBotBrandingConfig, stopPresenceRotator } from '../branding-engine.js';
 import { renderRankCard, renderWelcomeCard } from '../cards.js';
+import { initAdvancedDb } from '../advanced-db.js';
 import { sql } from '../db.js';
+import { runMigrations } from '../migrations.js';
 import { clearLogs, getHealth, getLogs } from '../diagnostics.js';
 import { formatEmoji, importGuildEmojis, installApplicationEmojis, SLOTS } from '../emojis.js';
 import { installTiles, isTileName, tileStatus } from '../games/tiles.js';
@@ -28,12 +31,14 @@ import {
   handleWebhook,
   requestRestart,
   rescheduleUpdater,
+  sendTestUpdateNotification,
 } from '../updater.js';
 import { dashboardPort, dashboardUrl, fill, givenRoleProblem, inviteUrl, memberVars, roleGrants, UserError } from '../util.js';
 import { resolveFeedTarget, sendTestAlert, twitchConfigured } from '../features/alerts.js';
 import { getCountingState } from '../features/counting.js';
 import { syncGuildCommands, validateCustomCommands } from '../features/customcommands.js';
 import { deleteTemplate, editSentEmbed, listSentEmbeds, listTemplates, saveTemplate, sendEmbed } from '../features/embeds.js';
+import { postHoneypotWarning, setupHoneypotChannel } from '../features/honeypot.js';
 import { inviteLeaderboard, syncGuildInvites } from '../features/invites.js';
 import { leaderboard, levelInfo } from '../features/leveling.js';
 import { publishMinecraftPanel } from '../features/minecraft.js';
@@ -122,7 +127,18 @@ function guildPayload(guild, access = null) {
   const me = guild.members.me;
   const count = (query, ...args) => sql(query).get(guild.id, ...args).count;
   const rawSettings = getGuild(guild.id);
-  const settings = access && !access.manager ? { ...rawSettings, staff: { roles: [] } } : rawSettings;
+  const botP = getBot().presence;
+  const gp = rawSettings.appearance?.presence || { status: '', type: '', text: '' };
+  const mergedAppearance = {
+    ...rawSettings.appearance,
+    presence: {
+      status: gp.status || botP.status || '',
+      type: gp.type || botP.type || '',
+      text: gp.text || botP.text || '',
+    },
+  };
+  const withPresence = { ...rawSettings, appearance: mergedAppearance };
+  const settings = access && !access.manager ? { ...withPresence, staff: { roles: [] } } : withPresence;
   return {
     guild: {
       id: guild.id,
@@ -147,6 +163,7 @@ function guildPayload(guild, access = null) {
       manageChannels: me.permissions.has(P.ManageChannels),
       manageWebhooks: me.permissions.has(P.ManageWebhooks),
       manageExpressions: me.permissions.has(P.ManageGuildExpressions),
+      createInvite: me.permissions.has(P.CreateInstantInvite),
       moderate: me.permissions.has([P.BanMembers, P.KickMembers, P.ModerateMembers]),
     },
     settings,
@@ -181,10 +198,13 @@ function healthOnly(client) {
 }
 
 export function startDashboard(client) {
-  const secret = process.env.DISCORD_CLIENT_SECRET;
-  const base = dashboardUrl();
-  if (!secret || !base) {
-    console.log('[dashboard] Off. Set DISCORD_CLIENT_SECRET and DASHBOARD_URL in .env to turn it on.');
+  runMigrations();
+  initAdvancedDb();
+  const secret = process.env.DISCORD_CLIENT_SECRET || '';
+  const hubSecret = (process.env.HUB_BOT_KEY || '').trim();
+  const base = dashboardUrl() || (hubSecret ? (process.env.HUB_URL || 'http://127.0.0.1').replace(/\/+$/, '') : '');
+  if ((!secret && !hubSecret) || !base) {
+    console.log('[dashboard] Off. Set DISCORD_CLIENT_SECRET and DASHBOARD_URL (or HUB_BOT_KEY) in .env to turn it on.');
     return healthOnly(client);
   }
   const origin = new URL(base).origin;
@@ -196,8 +216,32 @@ export function startDashboard(client) {
   const app = express();
   app.disable('x-powered-by');
 
-  // Hidden by default: without a session or a pass cookie, every page answers a bare "Error", so
-  // the address looks like a dead site. The bot hands out passes privately through /dashboard.
+  // Optional Trusted Hub Auth: when HUB_BOT_KEY is set and requests arrive from an authorized
+  // host proxy carrying a matching X-Jcrimzy-Hub-Secret header, authenticate via forwarded headers.
+  app.use((req, _res, next) => {
+    const incomingHub = req.get('x-jcrimzy-hub-secret') || '';
+    if (hubSecret && incomingHub && sameText(incomingHub, hubSecret)) {
+      req.isHubAuthenticated = true;
+      let decodedName = 'Admin';
+      const rawName = req.get('x-jcrimzy-user-name') || 'Admin';
+      try {
+        decodedName = decodeURIComponent(rawName);
+      } catch {
+        decodedName = rawName;
+      }
+      req.hubUser = {
+        id: req.get('x-jcrimzy-user-id') || '0',
+        username: req.get('x-jcrimzy-user-username') || 'admin',
+        name: decodedName,
+        avatar: null,
+        avatarUrl: req.get('x-jcrimzy-user-avatar') || null,
+      };
+    }
+    next();
+  });
+
+  // Hidden by default: without a session, a pass cookie, or trusted hub auth, every page answers
+  // a bare "Error", so the address looks like a dead site. Passes are sent privately via /dashboard.
   const limiter = createLimiter();
   setInterval(() => limiter.sweep(), 60_000).unref();
   const hidden = (res) => {
@@ -205,11 +249,13 @@ export function startDashboard(client) {
     return res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Error');
   };
   const hasSession = (req) => {
+    if (req.isHubAuthenticated) return true;
     const token = readCookies(req)[SESSION_COOKIE];
     const row = token && sql('SELECT expires_at FROM sessions WHERE id = ?').get(sha256(token));
     return Boolean(row && row.expires_at > Date.now());
   };
   app.use((req, res, next) => {
+    if (req.isHubAuthenticated) return next();
     res.locals.visitor = addressKey(clientAddress(req));
     const wait = limiter.hit(res.locals.visitor, req.path);
     if (!wait) return next();
@@ -223,6 +269,7 @@ export function startDashboard(client) {
   registerV15PublicRoutes(app, { client });
 
   app.use((req, res, next) => {
+    if (req.isHubAuthenticated) return next();
     if (req.path === '/healthz') {
       // Tunnel traffic also arrives from this machine, but carries the visitor's address in a header.
       if (!isLoopback(req.socket.remoteAddress) || isProxied(req)) return hidden(res);
@@ -240,8 +287,11 @@ export function startDashboard(client) {
     return hidden(res);
   });
   app.use((req, res, next) => {
+    const csp = req.isHubAuthenticated
+      ? "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com https://media.discordapp.net; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+      : "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
     res.set({
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': csp,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'same-origin',
     });
@@ -341,8 +391,19 @@ export function startDashboard(client) {
   const api = express.Router();
   api.use(express.json({ limit: '256kb' }));
 
-  // Every API call needs a session. Changes must be JSON from this site's own pages.
+  // Every API call needs a session or trusted hub auth. Changes must be JSON.
   api.use((req, res, next) => {
+    if (req.isHubAuthenticated) {
+      if (req.method !== 'GET' && !req.is('application/json')) {
+        return res.status(415).json({ error: 'Send JSON.' });
+      }
+      req.user = req.hubUser;
+      req.userGuilds = [...client.guilds.cache.values()]
+        .filter((g) => isAllowed(g.id))
+        .map((g) => ({ id: g.id, name: g.name, icon: g.icon, managed: true }));
+      req.isOwner = true;
+      return next();
+    }
     if (req.method !== 'GET') {
       const from = req.get('origin');
       if (from && from !== origin) return res.status(403).json({ error: 'Blocked a request from another site.' });
@@ -366,6 +427,12 @@ export function startDashboard(client) {
     const guild = client.guilds.cache.get(guildId);
     if (!guild || !isAllowed(guildId)) return res.status(404).json({ error: "The bot isn't in that server." });
     const member = await guild.members.fetch(req.user.id).catch(() => null);
+    if (req.isHubAuthenticated) {
+      req.guild = guild;
+      req.member = member;
+      req.access = { allowed: true, manager: true, pages: {} };
+      return next();
+    }
     const access = resolveDashboardAccess(member);
     if (!access.allowed) return res.status(403).json({ error: 'You need the Manage Server permission in that server.' });
     req.guild = guild;
@@ -388,6 +455,7 @@ export function startDashboard(client) {
   // Settings that hand out roles (join roles, level rewards, role menus) may only change if the
   // person saving could hand out every role in them, so Manage Server can't be turned into Admin.
   function checkRoleGrants(req, before, after) {
+    if (req.isHubAuthenticated && !req.member) return;
     const was = roleGrants(before);
     for (const [key, grant] of Object.entries(roleGrants(after))) {
       if (JSON.stringify(grant.who) === JSON.stringify(was[key]?.who)) continue;
@@ -414,8 +482,13 @@ export function startDashboard(client) {
   api.get('/me', async (req, res) => {
     const upd = req.isOwner ? getUpdaterState() : null;
     res.json({
-      user: { ...req.user, avatarUrl: req.user.avatar ? `https://cdn.discordapp.com/avatars/${req.user.id}/${req.user.avatar}.png?size=64` : null },
+      user: {
+        ...req.user,
+        avatarUrl: req.user.avatarUrl
+          || (req.user.avatar ? `https://cdn.discordapp.com/avatars/${req.user.id}/${req.user.avatar}.png?size=64` : null),
+      },
       owner: req.isOwner,
+      hubAuthenticated: Boolean(req.isHubAuthenticated),
       bot: { id: client.user.id, name: client.user.username, avatarUrl: client.user.displayAvatarURL({ size: 128 }), invite: !isPrivate() || req.isOwner ? inviteUrl(client) : null },
       brand: brand(),
       dashboard: { name: getBot().dashboard.name, logo: getBot().dashboard.logo, accent: getBot().dashboard.accent },
@@ -424,6 +497,14 @@ export function startDashboard(client) {
       defaults: defaults(guildSchema),
       botPalette: palette(null),
       botEmojis: Object.fromEntries(Object.keys(SLOTS).map((key) => [key, emojiFor(null, key)])),
+      botPresence: {
+        status: getBot().presence.status || config.presence.status,
+        type: getBot().presence.type || config.presence.type,
+        text: getBot().presence.text || config.presence.text,
+        defaultStatus: config.presence.status,
+        defaultType: config.presence.type,
+        defaultText: config.presence.text,
+      },
       appEmojis: await applicationEmojis(),
       gameEmojis: req.isOwner ? tileStatus() : null,
       twitchConfigured: twitchConfigured(),
@@ -455,6 +536,17 @@ export function startDashboard(client) {
 
     for (const guild of client.guilds.cache.values()) {
       if (!isAllowed(guild.id)) continue;
+      if (req.isHubAuthenticated) {
+        byId.set(guild.id, {
+          id: guild.id,
+          name: guild.name,
+          icon: guild.iconURL({ size: 128 }),
+          hasBot: true,
+          manager: true,
+          invite: inviteUrl(client, guild.id),
+        });
+        continue;
+      }
       const inSession = byId.has(guild.id);
       const hasStaffRules = getGuild(guild.id).staff.roles.length > 0;
       if (!inSession && !hasStaffRules) continue;
@@ -499,6 +591,26 @@ export function startDashboard(client) {
     const before = getGuild(req.guild.id);
     checkRoleGrants(req, before, body);
     const settings = patchGuild(req.guild.id, body);
+    if (body?.appearance?.presence !== undefined) {
+      const nextP = settings.appearance.presence;
+      patchBot({ presence: nextP });
+      const effStatus = nextP.status || config.presence.status || 'online';
+      const effType = nextP.type || config.presence.type || 'Watching';
+      const effText = nextP.text || config.presence.text || '';
+      try {
+        saveBotBrandingConfig({
+          presence: {
+            status: effStatus,
+            rotate: false,
+            activities: effText ? [{ type: effType, text: effText }] : [],
+          },
+        });
+      } catch {
+        // non-fatal branding mirror sync
+      }
+      stopPresenceRotator();
+      applyPresence(client);
+    }
     const changes = diffSettings(before, settings);
     if (changes.length) {
       const summary = `Updated ${changes.length} setting${changes.length === 1 ? '' : 's'}`;
@@ -599,19 +711,21 @@ export function startDashboard(client) {
     const saved = getGuild(req.guild.id).welcome;
     const baseColors = palette(req.guild.id);
     const colors = { ...baseColors, primary: hexOr(req.query.color, baseColors.primary) };
-    const displayName = req.member.displayName ?? req.user.name;
-    const vars = { ...memberVars(req.member), user: displayName, inviter: displayName, invites: 12 };
+    const displayName = req.member?.displayName ?? req.user.name;
+    const vars = req.member
+      ? { ...memberVars(req.member), user: displayName, inviter: displayName, invites: 12 }
+      : { user: displayName, 'user.name': displayName, 'user.tag': req.user.username, 'user.id': req.user.id, server: req.guild.name, count: req.guild.memberCount, inviter: displayName, invites: 12 };
     const rawTitle = typeof req.query.title === 'string' ? req.query.title.slice(0, 80) : saved.cardTitle;
     const rawSubtitle = typeof req.query.subtitle === 'string' ? req.query.subtitle.slice(0, 120) : saved.cardSubtitle;
     const style = ['minimal', 'accent', 'pixel'].includes(req.query.style) ? req.query.style : saved.cardStyle;
     const png = await renderWelcomeCard({
-      username: req.member.displayName ?? req.user.name,
+      username: displayName,
       memberCount: req.guild.memberCount,
       serverName: req.guild.name,
       title: fill(rawTitle, vars),
       subtitle: fill(rawSubtitle, vars),
       style,
-      avatarUrl: req.member.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) ?? null,
+      avatarUrl: req.member?.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) ?? req.user.avatarUrl ?? null,
       colors,
     });
     res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }).send(png);
@@ -621,13 +735,13 @@ export function startDashboard(client) {
     const baseColors = palette(req.guild.id);
     const colors = { ...baseColors, primary: hexOr(req.query.color, baseColors.primary) };
     const png = await renderRankCard({
-      username: req.member.displayName ?? req.user.name,
+      username: req.member?.displayName ?? req.user.name,
       rank: 1,
       level: 5,
       currentXp: 145,
       neededXp: 245,
       totalXp: 1120,
-      avatarUrl: req.member.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) ?? null,
+      avatarUrl: req.member?.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) ?? req.user.avatarUrl ?? null,
       colors,
     });
     res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }).send(png);
@@ -706,7 +820,10 @@ export function startDashboard(client) {
     if (menus.length >= 20) throw new UserError('This server already has 20 role menus. Delete one first.');
     const menu = await createColorRoles(req.guild, req.member);
     recordAudit(req.guild.id, req.user, 'rolemenus', 'Created color roles and a color menu');
-    res.json({ settings: patchGuild(req.guild.id, { rolemenus: { menus: [...menus, menu] } }) });
+    res.json({
+      settings: patchGuild(req.guild.id, { rolemenus: { menus: [...menus, menu] } }),
+      roles: guildPayload(req.guild).roles,
+    });
   });
 
   api.post('/guilds/:guildId/rolemenus/:index/publish', async (req, res) => {
@@ -838,8 +955,107 @@ export function startDashboard(client) {
     })));
   });
 
-  // Bot-wide settings (owners only).
-  api.get('/bot', ownerOnly, (req, res) => {
+  // ---- Honeypot trap channel ------------------------------------------------------------------
+  api.post('/guilds/:guildId/honeypot/setup', async (req, res) => {
+    if (req.body?.honeypot && typeof req.body.honeypot === 'object') {
+      const patch = { ...req.body.honeypot };
+      delete patch.channel;
+      delete patch.messageId;
+      if (Object.keys(patch).length) patchGuild(req.guild.id, { honeypot: patch });
+    }
+    const requestedChannel = typeof req.body?.channel === 'string' && req.body.channel
+      ? req.guild.channels.cache.get(req.body.channel) ?? null
+      : null;
+    if (req.body?.channel && !requestedChannel) {
+      throw new UserError('That channel no longer exists in this server.');
+    }
+    const channelName = typeof req.body?.channelName === 'string' ? req.body.channelName : null;
+    const action = typeof req.body?.action === 'string' ? req.body.action : null;
+    const result = await setupHoneypotChannel(req.guild, {
+      channel: requestedChannel,
+      channelName,
+      action,
+      actorName: req.user.username,
+    });
+    recordAudit(
+      req.guild.id,
+      req.user,
+      'settings',
+      `${result.created ? 'Created' : 'Configured'} honeypot trap channel #${result.channel.name}`,
+    );
+    res.json({
+      channel: { id: result.channel.id, name: result.channel.name, parentId: result.channel.parentId ?? null },
+      messageId: result.messageId,
+      created: result.created,
+      settings: result.settings,
+      channels: guildPayload(req.guild).channels,
+    });
+  });
+
+  api.post('/guilds/:guildId/honeypot/post', async (req, res) => {
+    if (req.body?.honeypot && typeof req.body.honeypot === 'object') {
+      const patch = { ...req.body.honeypot };
+      delete patch.messageId;
+      if (Object.keys(patch).length) patchGuild(req.guild.id, { honeypot: patch });
+    }
+    const result = await postHoneypotWarning(req.guild);
+    recordAudit(req.guild.id, req.user, 'settings', `Posted honeypot warning embed in #${result.channel.name}`);
+    res.json({ messageId: result.messageId, settings: result.settings });
+  });
+
+  // ---- Bot-wide settings (owners only) --------------------------------------------------------
+  async function buildUpdateNotificationTargets() {
+    const candidates = new Map();
+    const putCandidate = (user, { isOwner = false, isAdmin = false } = {}) => {
+      if (!user || user.bot || !user.id) return;
+      const existing = candidates.get(user.id);
+      const name = user.globalName || user.displayName || user.username || user.id;
+      const username = user.username || name;
+      candidates.set(user.id, {
+        id: user.id,
+        name,
+        username,
+        isOwner: Boolean(existing?.isOwner || isOwner),
+        isAdmin: Boolean(existing?.isAdmin || isAdmin),
+      });
+    };
+
+    const ownerIds = [...(client.owners ?? [])];
+    const savedNotifyIds = getBot().updater.notifyUsers ?? [];
+    for (const id of new Set([...ownerIds, ...savedNotifyIds])) {
+      const cached = client.users?.cache?.get(id)
+        ?? (typeof client.users?.fetch === 'function' ? await client.users.fetch(id).catch(() => null) : null);
+      if (cached) {
+        putCandidate(cached, { isOwner: client.owners?.has(id) });
+      } else {
+        candidates.set(id, { id, name: `User ${id}`, username: id, isOwner: Boolean(client.owners?.has(id)), isAdmin: false });
+      }
+    }
+
+    const notifyChannels = [];
+    for (const guild of client.guilds.cache.values()) {
+      if (!isAllowed(guild.id)) continue;
+      for (const member of guild.members.cache.values()) {
+        if (member.user?.bot) continue;
+        const isAdmin = Boolean(member.id === guild.ownerId || member.permissions?.has?.(P.Administrator) || member.permissions?.has?.(P.ManageGuild));
+        putCandidate(member.user, { isOwner: Boolean(client.owners?.has(member.id)), isAdmin });
+      }
+      const textChannels = [...guild.channels.cache.values()]
+        .filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
+        .sort((a, b) => a.rawPosition - b.rawPosition)
+        .map((c) => ({ value: c.id, label: `# ${c.name}` }));
+      if (textChannels.length) notifyChannels.push({ group: guild.name, options: textChannels });
+    }
+
+    const notifyCandidates = [...candidates.values()]
+      .sort((a, b) => Number(b.isOwner) - Number(a.isOwner) || Number(b.isAdmin) - Number(a.isAdmin) || a.name.localeCompare(b.name))
+      .slice(0, 150);
+
+    return { notifyCandidates, notifyChannels };
+  }
+
+  api.get('/bot', ownerOnly, async (req, res) => {
+    const { notifyCandidates, notifyChannels } = await buildUpdateNotificationTargets();
     res.json({
       settings: getBot(),
       config: { brand: config.brand, colors: config.colors, presence: config.presence },
@@ -850,6 +1066,8 @@ export function startDashboard(client) {
         ping: client.ws.ping,
       },
       updater: getUpdaterState(),
+      notifyCandidates,
+      notifyChannels,
       health: getHealth(client),
       logs: getLogs({ limit: 100 }),
       webhookUrl: `${base}/webhooks/github`,
@@ -858,9 +1076,32 @@ export function startDashboard(client) {
 
   api.patch('/bot', ownerOnly, (req, res) => {
     const settings = patchBot(req.body);
-    if (req.body.presence) applyPresence(client);
+    if (req.body.presence) {
+      const nextP = settings.presence;
+      const effStatus = nextP.status || config.presence.status || 'online';
+      const effType = nextP.type || config.presence.type || 'Watching';
+      const effText = nextP.text || config.presence.text || '';
+      try {
+        saveBotBrandingConfig({
+          presence: {
+            status: effStatus,
+            rotate: false,
+            activities: effText ? [{ type: effType, text: effText }] : [],
+          },
+        });
+      } catch {
+        // non-fatal branding mirror sync
+      }
+      stopPresenceRotator();
+      applyPresence(client);
+    }
     if (req.body.updater) rescheduleUpdater();
     res.json({ settings, updater: getUpdaterState() });
+  });
+
+  api.post('/bot/update/test-notify', ownerOnly, async (req, res) => {
+    const result = await sendTestUpdateNotification();
+    res.json({ ok: true, result });
   });
 
   api.post('/bot/update/check', ownerOnly, async (req, res) => {

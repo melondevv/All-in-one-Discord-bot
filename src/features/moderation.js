@@ -17,6 +17,7 @@ import { markHandled, sendLog } from './logging.js';
 
 const ACTIONS = {
   ban: { label: 'Ban', slot: 'ban', tone: 'error', verb: 'banned from' },
+  softban: { label: 'Softban', slot: 'kick', tone: 'error', verb: 'softbanned from' },
   unban: { label: 'Unban', slot: 'unlock', tone: 'success' },
   kick: { label: 'Kick', slot: 'kick', tone: 'error', verb: 'kicked from' },
   timeout: { label: 'Timeout', slot: 'timeout', tone: 'warning', verb: 'timed out in' },

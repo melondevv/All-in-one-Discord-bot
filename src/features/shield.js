@@ -574,7 +574,11 @@ async function snapshotRestore(interaction) {
   ].filter(Boolean);
 
   emit('snapshot.restored', interaction.guild, {
-    data: { snapshotId: id, ...summary },
+    actorId: interaction.user.id,
+    actorName: interaction.user.username,
+    targetId: String(result.snapshotId),
+    summary: `Structure restore from snapshot #${result.snapshotId}`,
+    data: { snapshotId: result.snapshotId, ...summary },
   });
 
   await reply(interaction, {

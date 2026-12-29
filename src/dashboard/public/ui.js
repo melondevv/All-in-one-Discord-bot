@@ -6,6 +6,18 @@ import { ICONS } from '/icons.js';
 const SVG = 'http://www.w3.org/2000/svg';
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'multiple']);
 
+export function embedRoot() {
+  const mountId = window.__JCRIMZY_EMBED__?.mountId;
+  return (mountId && document.getElementById(mountId)) || document.getElementById('jcrimzy-bot-app') || document.body;
+}
+
+export function withApiBase(path) {
+  const base = (window.__JCRIMZY_EMBED__?.apiBase || window.__JCRIMZY_BASE__ || '').replace(/\/+$/, '');
+  if (!base) return path;
+  if (path === base || path.startsWith(`${base}/`)) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props ?? {})) {
@@ -127,7 +139,9 @@ const TOKENS = {
   inviter: "The inviter's display name (no ping)",
   invites: "The inviter's total invites",
   level: 'The new level',
-  channel: 'The channel the message was sent in',
+  channel: 'The channel name',
+  action: 'The action taken (softbanned, kicked, timed out, banned)',
+  invite: 'The server rejoin invite link',
   creator: 'The channel or streamer name',
   title: 'The video or stream title',
   url: 'The link to the video or stream',
@@ -319,7 +333,7 @@ export function pickEmoji(anchor, { title, serverEmojis = [], appEmojis = [], on
     e.target.remove();
     if (anchor.isConnected) anchor.focus();
   });
-  document.body.append(picker);
+  embedRoot().append(picker);
   picker.showPopover();
   const r = anchor.getBoundingClientRect();
   const { offsetWidth: w, offsetHeight: ph } = picker;

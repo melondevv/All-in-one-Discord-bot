@@ -1,10 +1,32 @@
 // The dashboard: sign-in, server list, server pages and bot settings. Plain ES modules, no build.
-import { alert, append, button, clone, discord, fid, getPath, h, icon, number, same, setPath } from '/ui.js';
+// Supports both standalone mode and optional native embedded mode (window.__JCRIMZY_EMBED__).
+import { alert, append, button, clone, discord, fid, getPath, h, icon, number, same, setPath, withApiBase } from '/ui.js';
 import { BOT_PAGE, CONTROL_CENTER_PAGE, GROUPS, SECTIONS } from '/sections.js';
 import { initCommandPalette } from '/pages/doctor-tools.js';
 import { enter, glide, idsIn, leave, morph, postMessages, refocus, reveal, revealNew, rollNumbers, settleControls } from '/motion.js';
 
-const root = document.getElementById('app');
+const getEmbed = () => window.__JCRIMZY_EMBED__ || null;
+const getApiBase = () => (getEmbed()?.apiBase || window.__JCRIMZY_BASE__ || '').replace(/\/+$/, '');
+const getRouteBase = () => (getEmbed()?.routeBase || window.__JCRIMZY_BASE__ || '').replace(/\/+$/, '');
+
+const stripBase = (p) => {
+  if (!p) return '/';
+  const routeBase = getRouteBase();
+  if (routeBase && (p === routeBase || p.startsWith(`${routeBase}/`))) {
+    return p.slice(routeBase.length) || '/';
+  }
+  return p;
+};
+const withRoute = (p) => {
+  const routeBase = getRouteBase();
+  if (!routeBase) return p;
+  if (p === routeBase || p.startsWith(`${routeBase}/`)) return p;
+  const clean = p.startsWith('/') ? p : `/${p}`;
+  return clean === '/' ? routeBase : `${routeBase}${clean}`;
+};
+const withAsset = (p) => withApiBase(p);
+
+let root = null;
 const BY_KEY = new Map(SECTIONS.map((s) => [s.key, s]));
 const READONLY_PAGES = new Set(['overview', 'insights', 'audit']);
 const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
@@ -13,7 +35,7 @@ const ANCHOR_ICONS = { branding: 'tag', dashboard: 'layout-dashboard', status: '
 const state = {
   me: null,
   guilds: [],
-  path: location.pathname,
+  path: '/',
   ticket: 0, // bumps on every navigation so late responses for an old page are dropped
   guild: null, // { id, data }
   botData: null,
@@ -30,20 +52,24 @@ const el = {};
 // ---- API ------------------------------------------------------------------------------------
 
 async function api(path, { method = 'GET', body } = {}) {
-  const init = { method, headers: { Accept: 'application/json' } };
+  const init = { method, headers: { Accept: 'application/json' }, credentials: 'same-origin' };
   if (method !== 'GET') {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body ?? {});
   }
   let res;
   try {
-    res = await fetch(`/api${path}`, init);
+    res = await fetch(`${getApiBase()}/api${path}`, init);
   } catch {
     throw new Error("Couldn't reach the dashboard. Check your connection and try again.");
   }
   const data = await res.json().catch(() => null);
   if (res.status === 401) {
-    signIn();
+    if (getEmbed()) {
+      location.assign(`/login?returnTo=${encodeURIComponent(location.pathname)}`);
+    } else {
+      signIn();
+    }
     throw Object.assign(new Error('Please sign in again.'), { status: 401 });
   }
   if (!res.ok) throw Object.assign(new Error(data?.error ?? `The request failed (${res.status}).`), { status: res.status });
@@ -53,10 +79,11 @@ async function api(path, { method = 'GET', body } = {}) {
 // ---- Sign-in and fatal errors ---------------------------------------------------------------
 
 const credit = () => h('p', { class: 'credit' },
-  h('img', { src: '/melon.svg', alt: '', width: 16, height: 16 }),
+  h('img', { src: withAsset('/melon.svg'), alt: '', width: 16, height: 16 }),
   h('span', null, 'Built on ', h('a', { href: 'https://github.com/melondevv/All-in-one-Discord-bot', target: '_blank', rel: 'noopener' }, 'Melon'), ' by ', h('a', { href: 'https://melondev.shop', target: '_blank', rel: 'noopener' }, 'melondev.shop')));
 
 function signIn() {
+  if (!root) return;
   state.ticket += 1;
   const failed = new URLSearchParams(location.search).get('error') === 'login';
   if (failed) history.replaceState(null, '', location.pathname);
@@ -71,33 +98,39 @@ function signIn() {
 }
 
 function fatal(message) {
-  root.replaceChildren(h('main', { class: 'signin' }, h('div', { class: 'signin-panel' },
+  if (!root) return;
+  root.replaceChildren(h(getEmbed() ? 'div' : 'main', { class: 'signin' }, h('div', { class: 'signin-panel' },
     h('h1', { class: 'pixel' }, 'Dashboard'),
     alert('error', 'triangle-alert', message),
-    button('Try again', { kind: 'primary', icon: 'refresh-cw', onclick: () => location.reload() }))));
+    button('Try again', { kind: 'primary', icon: 'refresh-cw', onclick: () => (getEmbed() ? boot() : location.reload()) }))));
 }
 
 // ---- Shell ----------------------------------------------------------------------------------
 
 function shell() {
-  el.rail = h('nav', { class: 'rail', 'aria-label': 'Servers' });
+  const embedded = Boolean(getEmbed());
+  el.rail = embedded ? null : h('nav', { class: 'rail', 'aria-label': 'Servers' });
   el.side = h('nav', { class: 'side', 'aria-label': 'Pages' });
-  el.main = h('main', { class: 'main', id: 'main', tabindex: '-1' });
+  el.main = h(embedded ? 'div' : 'main', { class: 'main', id: embedded ? 'bot-dash-main' : 'main', tabindex: '-1' });
   el.title = h('p', { class: 'topbar-title' });
   el.menu = button(null, { kind: 'ghost', icon: 'menu', aria: 'Open navigation', onclick: () => setNav(true) });
   el.menu.setAttribute('aria-expanded', 'false');
-  el.layout = h('div', { class: 'layout' },
+  el.layout = h('div', { class: `layout${embedded ? ' embed-mode' : ''}` },
     h('header', { class: 'topbar' }, el.menu, el.title),
     el.rail, el.side, el.main,
     h('div', { class: 'scrim', onclick: () => setNav(false) }));
   el.toasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
-  root.replaceChildren(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), el.layout, el.toasts);
+  if (embedded) {
+    root.replaceChildren(el.layout, el.toasts);
+  } else {
+    root.replaceChildren(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), el.layout, el.toasts);
+  }
 }
 
 function setNav(open) {
-  el.layout.classList.toggle('nav-open', open);
-  el.menu.setAttribute('aria-expanded', String(open));
-  if (open) el.side.querySelector('a, button')?.focus();
+  el.layout?.classList.toggle('nav-open', open);
+  el.menu?.setAttribute('aria-expanded', String(open));
+  if (open) el.side?.querySelector('a, button')?.focus();
 }
 
 // Dashboard branding set by a bot owner in Bot settings.
@@ -116,7 +149,8 @@ const readableInk = (color) => {
 };
 
 function applyBrand() {
-  const dash = state.me.dashboard ?? {};
+  if (getEmbed()) return; // host website controls its own root theme tokens
+  const dash = state.me?.dashboard ?? {};
   const accent = hexColor(dash.accent);
   const style = document.documentElement.style;
   if (accent) {
@@ -126,34 +160,42 @@ function applyBrand() {
   }
 }
 const dashName = () => state.me?.dashboard?.name || state.me?.brand?.name || 'Dashboard';
-const dashLogo = () => state.me?.dashboard?.logo || state.me?.bot?.avatarUrl;
+const dashLogo = () => state.me?.dashboard?.logo || state.me?.bot?.avatarUrl || withAsset('/melon.svg');
 
 const initials = (name) => name.split(/\s+/).filter(Boolean).map((w) => Array.from(w)[0]).join('').slice(0, 4);
 const guildIcon = (g, cls) => (g.icon ? h('img', { class: cls, src: g.icon, alt: '' }) : h('span', { class: `${cls} initials` }, initials(g.name)));
 
 function renderRail() {
+  if (!el.rail) return;
   const current = state.guild?.id;
   el.rail.replaceChildren(
-    h('a', { class: 'rail-item', href: '/', title: 'Your servers', 'aria-label': 'Your servers', 'aria-current': state.path === '/' ? 'page' : null },
+    h('a', { class: 'rail-item', href: withRoute('/'), title: 'Your servers', 'aria-label': 'Your servers', 'aria-current': state.path === '/' ? 'page' : null },
       h('img', { class: 'rail-icon', src: dashLogo(), alt: '' })),
     h('span', { class: 'rail-sep', 'aria-hidden': 'true' }),
-    ...state.guilds.filter((g) => g.hasBot).map((g) => h('a', { class: 'rail-item', href: `/servers/${g.id}`, title: g.name, 'aria-label': g.name, 'aria-current': g.id === current ? 'page' : null }, guildIcon(g, 'rail-icon'))),
+    ...state.guilds.filter((g) => g.hasBot).map((g) => h('a', { class: 'rail-item', href: withRoute(`/servers/${g.id}`), title: g.name, 'aria-label': g.name, 'aria-current': g.id === current ? 'page' : null }, guildIcon(g, 'rail-icon'))),
     state.me.bot.invite && h('a', { class: 'rail-item rail-add', href: state.me.bot.invite, target: '_blank', rel: 'noopener', title: 'Add the bot to a server', 'aria-label': 'Add the bot to a server (opens Discord)' },
       h('span', { class: 'rail-icon' }, icon('plus'))),
     h('span', { class: 'rail-fill' }),
-    state.me.owner && h('a', { class: 'rail-item', href: '/control', title: 'Control Center', 'aria-label': 'Control Center', 'aria-current': state.path === '/control' ? 'page' : null },
+    state.me.owner && h('a', { class: 'rail-item', href: withRoute('/control'), title: 'Control Center', 'aria-label': 'Control Center', 'aria-current': state.path === '/control' ? 'page' : null },
       h('span', { class: 'rail-icon' }, icon('terminal'))),
-    state.me.owner && h('a', { class: 'rail-item', href: '/bot', title: 'Bot settings', 'aria-label': 'Bot settings', 'aria-current': state.path === '/bot' ? 'page' : null },
+    state.me.owner && h('a', { class: 'rail-item', href: withRoute('/bot'), title: 'Bot settings', 'aria-label': 'Bot settings', 'aria-current': state.path === '/bot' ? 'page' : null },
       h('span', { class: 'rail-icon' }, icon('settings'))),
   );
   glide('rail', el.rail, el.rail.querySelector('.rail-item[aria-current]'));
 }
 
-const navLink = (href, iconName, label, badge) => h('a', { class: 'nav-link', href, 'aria-current': href === state.path ? 'page' : null },
-  iconName && icon(iconName), h('span', null, label), badge && h('span', { class: 'nav-badge' }, badge));
+const navLink = (href, iconName, label, badge) => {
+  const isHash = href.startsWith('#');
+  const fullHref = isHash ? href : withRoute(href);
+  const current = !isHash && href === state.path;
+  return h('a', { class: 'nav-link', href: fullHref, 'aria-current': current ? 'page' : null },
+    iconName && icon(iconName), h('span', null, label), badge && h('span', { class: 'nav-badge' }, badge));
+};
 const navGroup = (title, links) => h('div', { class: 'nav-group' }, h('p', { class: 'nav-group-title' }, title), h('div', { class: 'nav-links' }, links));
 
 function canViewPage(key) {
+  const allowedList = state.me?.allowedDashboardPages;
+  if (Array.isArray(allowedList) && !allowedList.includes(key)) return false;
   const access = state.guild?.data?.access;
   if (!access) return true;
   if (access.manager) return true;
@@ -171,24 +213,54 @@ function canEditPage(key) {
   return access.pages?.[key] === 'edit';
 }
 
+function suiteStatusPill() {
+  const nodes = state.me?.suiteNodes;
+  if (!Array.isArray(nodes) || !nodes.length) return null;
+  const onlineCount = nodes.filter((n) => n.online).length;
+  const allUp = onlineCount === nodes.length;
+  const title = nodes.map((n) => `${n.label}: ${n.online ? 'Online' : 'Offline'}`).join(' · ');
+  const label = nodes.length === 1
+    ? (allUp ? `${nodes[0].botName || dashName()} online` : `${nodes[0].botName || dashName()} offline`)
+    : (allUp ? 'All systems online' : `${onlineCount}/${nodes.length} bot nodes online`);
+  return h('a', { class: `suite-pill ${allUp ? 'is-ok' : 'is-warn'}`, href: withRoute('/bot'), title },
+    h('span', { class: 'suite-pill-dot', 'aria-hidden': 'true' }),
+    h('span', null, label));
+}
+
 function renderSide(kind) {
   const { me } = state;
+  const embedded = Boolean(getEmbed());
   // The sidebar is rebuilt on every page change; keep its scroll while staying in the same place.
   const sideKey = kind === 'server' ? `server:${state.guild.id}` : kind;
   const keepScroll = el.sideKey === sideKey ? el.side.querySelector('.side-nav')?.scrollTop ?? 0 : 0;
   el.sideKey = sideKey;
+  const activeGuilds = state.guilds.filter((g) => g.hasBot);
   let head;
   let nav;
   if (kind === 'server') {
     const id = state.guild.id;
     const data = state.guild.data;
-    const name = data?.guild.name ?? state.guilds.find((g) => g.id === id)?.name ?? 'Server';
+    const guildObj = data?.guild ?? state.guilds.find((g) => g.id === id) ?? { name: 'Server', icon: null };
+    const name = guildObj.name;
     const saved = state.store?.saved;
     const isManager = data?.access?.manager !== false;
-    head = h('div', { class: 'side-head' }, h('div', { class: 'side-head-text' },
-      h('h2', { class: 'side-title' }, name),
-      h('p', { class: 'side-sub' }, data ? `${number(data.guild.memberCount)} members${isManager ? '' : ' · Staff'}` : 'Loading…')));
-    nav = data
+
+    const serverSwitcher = embedded && activeGuilds.length > 1
+      ? h('select', {
+        class: 'select side-server-select',
+        'aria-label': 'Switch Discord server',
+        onchange: (e) => go(`/servers/${e.target.value}`),
+      }, activeGuilds.map((g) => h('option', { value: g.id, selected: g.id === id }, g.name)))
+      : null;
+
+    head = h('div', { class: 'side-head' },
+      embedded && guildIcon(guildObj, 'side-avatar'),
+      h('div', { class: 'side-head-text' },
+        serverSwitcher || h('h2', { class: 'side-title' }, name),
+        h('p', { class: 'side-sub' }, data ? `${number(data.guild.memberCount)} members${isManager ? '' : ' · Staff'}` : 'Loading…'),
+        embedded && suiteStatusPill()));
+
+    const grouped = data
       ? GROUPS.map((group) => {
         const visible = SECTIONS.filter((s) => s.group === group && canViewPage(s.key));
         if (!visible.length) return null;
@@ -200,19 +272,52 @@ function renderSide(kind) {
         }));
       }).filter(Boolean)
       : [];
+
+    const extraLinks = embedded && me.owner
+      ? [
+        navLink('/bot', 'settings', 'Bot settings'),
+        navLink('/control', 'terminal', 'Control Center'),
+        activeGuilds.length > 1 && navLink('/', 'house', 'All servers'),
+      ].filter(Boolean)
+      : [];
+
+    nav = data
+      ? [...grouped, extraLinks.length && navGroup('Bot', extraLinks)].filter(Boolean)
+      : [];
   } else {
+    const primaryGuild = activeGuilds[0];
     head = h('div', { class: 'side-head' }, h('img', { class: 'side-avatar', src: dashLogo(), alt: '' }),
-      h('div', { class: 'side-head-text' }, h('h2', { class: 'side-title' }, dashName()), h('p', { class: 'side-sub' }, 'Dashboard')));
+      h('div', { class: 'side-head-text' },
+        h('h2', { class: 'side-title' }, dashName()),
+        h('p', { class: 'side-sub' }, 'Dashboard'),
+        embedded && suiteStatusPill()));
     nav = kind === 'bot'
-      ? [navGroup('Bot settings', BOT_PAGE.anchors.map(([id, label]) => navLink(`#${id}`, ANCHOR_ICONS[id], label)))]
-      : [navGroup('Dashboard', [navLink('/', 'house', 'Your servers'), me.owner && navLink('/bot', 'settings', 'Bot settings')])];
+      ? [
+        embedded && primaryGuild && navGroup('Server', [navLink(`/servers/${primaryGuild.id}`, 'arrow-left', `Back to ${primaryGuild.name}`)]),
+        navGroup('Bot settings', BOT_PAGE.anchors.map(([id, label]) => navLink(`#${id}`, ANCHOR_ICONS[id], label))),
+        embedded && me.owner && navGroup('System', [
+          navLink('/bot', 'settings', 'Bot settings'),
+          navLink('/control', 'terminal', 'Control Center'),
+        ]),
+      ].filter(Boolean)
+      : [navGroup('Dashboard', [
+        embedded && primaryGuild && navLink(`/servers/${primaryGuild.id}`, 'layout-dashboard', primaryGuild.name),
+        navLink('/', 'house', 'Your servers'),
+        me.owner && navLink('/bot', 'settings', 'Bot settings'),
+        embedded && me.owner && navLink('/control', 'terminal', 'Control Center'),
+      ].filter(Boolean))];
   }
-  el.side.replaceChildren(head, h('div', { class: 'side-nav' }, nav), h('div', { class: 'side-foot' },
-    h('div', { class: 'account' },
-      h('img', { class: 'account-avatar', src: me.user.avatarUrl ?? DEFAULT_AVATAR, alt: '' }),
-      h('div', { class: 'account-text' }, h('p', { class: 'account-name' }, me.user.name), h('p', { class: 'account-sub' }, me.user.username)),
-      button(null, { kind: 'ghost', icon: 'log-out', aria: 'Sign out', title: 'Sign out', onclick: signOut })),
-    credit()));
+
+  const foot = embedded
+    ? null
+    : h('div', { class: 'side-foot' },
+      h('div', { class: 'account' },
+        h('img', { class: 'account-avatar', src: me.user.avatarUrl ?? DEFAULT_AVATAR, alt: '' }),
+        h('div', { class: 'account-text' }, h('p', { class: 'account-name' }, me.user.name), h('p', { class: 'account-sub' }, me.user.username)),
+        button(null, { kind: 'ghost', icon: 'log-out', aria: 'Sign out', title: 'Sign out', onclick: signOut })),
+      credit());
+
+  el.side.replaceChildren(head, h('div', { class: 'side-nav' }, nav), foot);
   el.side.querySelector('.side-nav').scrollTop = keepScroll;
   glide(`nav:${kind}`, el.side.querySelector('.side-nav'), el.side.querySelector('.nav-link[aria-current="page"]'));
 }
@@ -311,6 +416,8 @@ async function save() {
     if (view.page === BOT_PAGE) {
       if (res.updater) state.botData.updater = res.updater;
       Object.assign(state.me, await api('/me'));
+    } else if (state.guild?.data) {
+      state.guild.data.settings = res.settings;
     }
     state.busy = false;
     state.nudged = false;
@@ -337,8 +444,8 @@ function createCtx(page) {
   const isBot = page === BOT_PAGE || page === CONTROL_CENTER_PAGE || Boolean(page.ownerOnly);
   const isManager = isBot ? true : Boolean(data?.access?.manager ?? true);
   const readOnly = isBot ? false : !canEditPage(page.key);
-  const channels = new Map(data?.channels.map((c) => [c.id, c.name]));
-  const roles = new Map(data?.roles.map((r) => [r.id, r.name]));
+  const channelNameLive = (id) => (id ? state.guild?.data?.channels?.find((c) => c.id === id)?.name ?? null : null);
+  const roleNameLive = (id) => (id ? state.guild?.data?.roles?.find((r) => r.id === id)?.name ?? null : null);
   return {
     me,
     data,
@@ -349,6 +456,7 @@ function createCtx(page) {
     canView: canViewPage,
     canEdit: canEditPage,
     api,
+    asset: withAsset,
     request: (path, opts) => api(isBot ? path : `/guilds/${data.guild.id}${path}`, opts),
     get: (path) => getPath(state.store.draft, path),
     set(path, value, { refresh = false, focus } = {}) {
@@ -367,15 +475,23 @@ function createCtx(page) {
     },
     color: (tone) => (isBot ? state.store.draft.colors[tone] ?? state.botData.config.colors[tone] : state.store.draft.appearance.colors[tone] ?? me.botPalette[tone]),
     e: (slot) => (isBot ? state.store.draft.emojis[slot] || me.slots[slot].unicode : state.store.draft.appearance.emojis[slot] || me.botEmojis[slot]),
-    channel: (id) => (id ? channels.get(id) ?? null : null),
-    role: (id) => (id ? roles.get(id) ?? null : null),
+    channel: channelNameLive,
+    role: roleNameLive,
     bot: { name: me.bot.name, avatar: dashLogo(), bot: true },
     member: { name: me.user.name, avatar: me.user.avatarUrl ?? DEFAULT_AVATAR },
     vars: { user: `<@${me.user.id}>`, 'user.name': me.user.name, 'user.tag': me.user.username, 'user.id': me.user.id, server: data?.guild.name ?? 'your server', count: data?.guild.memberCount ?? 1, inviter: me.user.name, invites: 12 },
-    names: { users: { [me.user.id]: me.user.name }, channels: Object.fromEntries(channels), roles: Object.fromEntries(roles) },
+    get names() {
+      const chs = state.guild?.data?.channels ?? [];
+      const rls = state.guild?.data?.roles ?? [];
+      return {
+        users: { [me.user.id]: me.user.name },
+        channels: Object.fromEntries(chs.map((c) => [c.id, c.name])),
+        roles: Object.fromEntries(rls.map((r) => [r.id, r.name])),
+      };
+    },
     dirty,
     refresh: (options) => paint(options),
-    href: (key) => `/servers/${data.guild.id}${key === 'overview' ? '' : `/${key}`}`,
+    href: (key) => withRoute(`/servers/${data.guild.id}${key === 'overview' ? '' : `/${key}`}`),
     fetch: (path) => api(isBot ? path : `/guilds/${data.guild.id}${path}`),
     post: (path, body) => api(isBot ? path : `/guilds/${data.guild.id}${path}`, { method: 'POST', body }),
     patch: (path, body) => api(isBot ? path : `/guilds/${data.guild.id}${path}`, { method: 'PATCH', body }),
@@ -384,6 +500,7 @@ function createCtx(page) {
     applySaved(settings) {
       state.store.saved = settings;
       state.store.draft = clone(settings);
+      if (!isBot && state.guild?.data) state.guild.data.settings = settings;
       if (!isBot) renderSide('server');
       paint();
     },
@@ -434,7 +551,7 @@ function paint({ focus, mounting = false } = {}) {
   const { view } = state;
   if (!view) return;
   const active = focus ?? document.activeElement?.id;
-  const scroll = el.main.scrollTop;
+  const scroll = getEmbed() ? window.scrollY : el.main.scrollTop;
   const container = view.page.render ? view.body : view.form;
   const before = mounting ? new Set() : idsIn(container);
   const preview = view.stage?.innerHTML;
@@ -451,7 +568,7 @@ function paint({ focus, mounting = false } = {}) {
     paintPreview();
   }
   updateBar();
-  el.main.scrollTop = scroll;
+  if (!getEmbed()) el.main.scrollTop = scroll;
   settleControls(el.main);
   rollNumbers(el.main, mounting);
   revealNew(container, before);
@@ -483,7 +600,8 @@ function mountPage(page) {
   state.view = { page, ctx, head, form, stage, body };
   el.main.replaceChildren(h('div', { class: 'page' }, head, body, page.extra?.(ctx)), !ctx.readOnly && savebar());
   paint({ focus: null, mounting: true });
-  el.main.scrollTop = 0;
+  if (getEmbed()) window.scrollTo({ top: 0, behavior: 'instant' });
+  else el.main.scrollTop = 0;
   const blocks = form ? form.children : body.children.length === 1 ? body.firstElementChild.children : body.children;
   enter([...head.children, ...blocks].slice(0, 8));
   if (stage) {
@@ -529,13 +647,13 @@ function homePage() {
     upd && h('div', { class: 'home-banner' }, alert('info', 'download',
       'Update available: ', h('code', { class: 'mono' }, upd.current), ' → ', h('code', { class: 'mono' }, upd.latest),
       upd.title ? ` — ${upd.title}. ` : '. ',
-      h('a', { href: '/bot#updates' }, 'Open Updates'))),
+      h('a', { href: withRoute('/bot#updates') }, 'Open Updates'))),
     list.length
       ? h('ul', { class: 'server-list' }, list.map((g) => h('li', { class: 'server-row' },
         guildIcon(g, 'server-icon'),
         h('div', { class: 'server-text' }, h('p', { class: 'server-name' }, g.name), h('p', { class: 'server-sub' }, g.hasBot ? (g.manager === false ? 'Staff access' : 'Bot added') : 'Bot not added yet')),
         g.hasBot
-          ? h('a', { class: 'btn btn-secondary', href: `/servers/${g.id}`, 'aria-label': `Open ${g.name}` }, h('span', null, 'Open'), icon('chevron-right'))
+          ? h('a', { class: 'btn btn-secondary', href: withRoute(`/servers/${g.id}`), 'aria-label': `Open ${g.name}` }, h('span', null, 'Open'), icon('chevron-right'))
           : g.invite && h('a', { class: 'btn btn-primary', href: g.invite, target: '_blank', rel: 'noopener', 'aria-label': `Add the bot to ${g.name} (opens Discord)` }, icon('plus'), h('span', null, 'Add bot')))))
       : h('p', { class: 'empty' }, "You don't have access to any servers yet. You need the Manage Server permission or a staff dashboard role in a server."),
     h('p', { class: 'fine' }, 'Just added the bot? Reload this page. Missing a server? Sign out and back in to refresh the list.')));
@@ -561,7 +679,7 @@ async function serverPage(id, key) {
       state.guild = null;
       const invite = state.guilds.find((g) => g.id === id)?.invite;
       if (error.status === 404 && invite) return problem(error.message, h('a', { class: 'btn btn-primary', href: invite, target: '_blank', rel: 'noopener' }, icon('plus'), h('span', null, 'Add the bot')));
-      return problem(error.message, h('a', { class: 'btn btn-secondary', href: '/' }, h('span', null, 'Back to your servers')));
+      return problem(error.message, h('a', { class: 'btn btn-secondary', href: withRoute('/') }, h('span', null, 'Back to your servers')));
     }
   }
   let page = BY_KEY.get(key);
@@ -570,11 +688,11 @@ async function serverPage(id, key) {
     if (!page) {
       renderRail();
       renderSide('server');
-      return problem('You do not have access to any dashboard pages in this server.', h('a', { class: 'btn btn-secondary', href: '/' }, h('span', null, 'Back to your servers')));
+      return problem('You do not have access to any dashboard pages in this server.', h('a', { class: 'btn btn-secondary', href: withRoute('/') }, h('span', null, 'Back to your servers')));
     }
   }
   const wanted = page.key === 'overview' ? `/servers/${id}` : `/servers/${id}/${page.key}`;
-  if (location.pathname !== wanted) history.replaceState(null, '', wanted);
+  if (stripBase(location.pathname) !== wanted) history.replaceState(null, '', withRoute(wanted));
   state.path = wanted;
   renderRail();
   renderSide('server');
@@ -612,62 +730,124 @@ function controlPage() {
 }
 
 function route() {
-  state.path = location.pathname;
-  el.layout.classList.remove('nav-open');
+  state.path = stripBase(location.pathname);
+  el.layout?.classList.remove('nav-open');
   const match = /^\/servers\/(\d{17,20})(?:\/([a-z0-9-]+))?\/?$/.exec(state.path);
   if (match) return serverPage(match[1], match[2] ?? 'overview');
   if (state.path === '/control' && state.me.owner) return controlPage();
   if (state.path === '/bot' && state.me.owner) return botPage();
-  if (state.path !== '/') history.replaceState(null, '', '/');
+  if (getEmbed()) {
+    const activeGuilds = state.guilds.filter((g) => g.hasBot);
+    if (state.path === '/' && activeGuilds.length === 1) {
+      return serverPage(activeGuilds[0].id, 'overview');
+    }
+  }
+  if (state.path !== '/') history.replaceState(null, '', withRoute('/'));
   state.path = '/';
   return homePage();
 }
 
 function go(path) {
-  if (path === location.pathname) return;
+  const clean = stripBase(path);
+  if (clean === stripBase(location.pathname)) return;
   if (dirty()) return nudge();
-  history.pushState(null, '', path);
+  history.pushState(null, '', withRoute(clean));
   route();
 }
 
 // ---- Wiring ---------------------------------------------------------------------------------
 
-document.addEventListener('click', (e) => {
+let listenersAttached = false;
+let paletteBound = false;
+
+function onDocClick(e) {
   const a = e.target.closest('a[href]');
-  if (!a || !el.layout || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  if (a.getAttribute('href').startsWith('#')) {
+  if (!a || !el.layout || !root || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (getEmbed() && !root.contains(a)) return;
+  const rawHref = a.getAttribute('href') || '';
+  if (rawHref.startsWith('#')) {
     el.layout.classList.remove('nav-open');
     return;
   }
   const url = new URL(a.href);
-  if (a.target || url.origin !== location.origin || /^\/(auth|api)\//.test(url.pathname)) return;
+  const relPath = stripBase(url.pathname);
+  if (a.target || url.origin !== location.origin || /^\/(auth|api)\//.test(relPath)) return;
+  if (getEmbed()) {
+    const rb = getRouteBase();
+    if (rb && url.pathname !== rb && !url.pathname.startsWith(`${rb}/`)) return;
+  }
   e.preventDefault();
-  go(url.pathname);
-});
+  go(relPath);
+}
 
-window.addEventListener('popstate', () => {
+function onPopState() {
+  if (!root || !root.isConnected) return;
+  if (getEmbed()) {
+    const rb = getRouteBase();
+    if (rb && location.pathname !== rb && !location.pathname.startsWith(`${rb}/`)) return;
+  }
   // Jumping to a section on the same page (#health) is not a page change.
-  if (location.pathname === state.path) return;
+  if (stripBase(location.pathname) === state.path) return;
   if (dirty()) {
-    history.pushState(null, '', state.path);
+    history.pushState(null, '', withRoute(state.path));
     nudge();
     return;
   }
   route();
-});
+}
 
-window.addEventListener('beforeunload', (e) => {
+function onBeforeUnload(e) {
   if (dirty()) e.preventDefault();
-});
+}
 
-document.addEventListener('keydown', (e) => {
+function onKeyDown(e) {
   if (e.key === 'Escape' && el.layout?.classList.contains('nav-open')) {
     setNav(false);
-    el.menu.focus();
+    el.menu?.focus();
   }
-});
+}
 
-async function boot() {
+function attachListeners() {
+  if (listenersAttached) return;
+  listenersAttached = true;
+  document.addEventListener('click', onDocClick);
+  window.addEventListener('popstate', onPopState);
+  window.addEventListener('beforeunload', onBeforeUnload);
+  document.addEventListener('keydown', onKeyDown);
+}
+
+function detachListeners() {
+  if (!listenersAttached) return;
+  listenersAttached = false;
+  document.removeEventListener('click', onDocClick);
+  window.removeEventListener('popstate', onPopState);
+  window.removeEventListener('beforeunload', onBeforeUnload);
+  document.removeEventListener('keydown', onKeyDown);
+  state.ticket += 1;
+  state.guild = null;
+  state.store = null;
+  state.view = null;
+  if (root) root.replaceChildren();
+  root = null;
+}
+
+export async function boot() {
+  root = document.getElementById(getEmbed()?.mountId || 'app');
+  if (!root) return;
+  attachListeners();
+  window.__JCRIMZY_EMBED_CLEANUP__ = detachListeners;
+
+  state.guild = null;
+  state.store = null;
+  state.view = null;
+  state.path = stripBase(location.pathname);
+
+  if (getEmbed()) {
+    root.replaceChildren(h('div', { class: 'page page-skeleton', style: { padding: '32px 40px' } },
+      h('div', { class: 'skel-head' }, h('span', { class: 'skel skel-icon' }), h('span', { class: 'skel skel-heading' })),
+      h('div', { class: 'skel-group' }, h('span', { class: 'skel skel-title' }), h('span', { class: 'skel skel-line' }))));
+  }
+
   try {
     state.me = await api('/me');
     state.guilds = await api('/guilds');
@@ -675,20 +855,25 @@ async function boot() {
     if (error.status !== 401) fatal(error.message);
     return;
   }
+  if (!root || !root.isConnected) return;
   applyBrand();
   shell();
-  initCommandPalette({
-    getGuildId: () => state.guild?.id ?? state.guilds.find((g) => g.hasBot)?.id ?? null,
-    getPages: () => [
-      ...SECTIONS.filter((s) => canViewPage(s.key)),
-      ...(state.me?.owner ? [
-        { key: 'control', label: 'Control Center', icon: 'terminal', group: 'Owner', href: '/control' },
-        { key: 'bot', label: 'Bot settings', icon: 'settings', group: 'Owner', href: '/bot' },
-      ] : []),
-    ],
-    navigate: (path) => go(path),
-  });
+  if (!paletteBound) {
+    paletteBound = true;
+    initCommandPalette({
+      getGuildId: () => state.guild?.id ?? state.guilds.find((g) => g.hasBot)?.id ?? null,
+      getPages: () => [
+        ...SECTIONS.filter((s) => canViewPage(s.key)),
+        ...(state.me?.owner ? [
+          { key: 'control', label: 'Control Center', icon: 'terminal', group: 'Owner', href: '/control' },
+          { key: 'bot', label: 'Bot settings', icon: 'settings', group: 'Owner', href: '/bot' },
+        ] : []),
+      ],
+      navigate: (path) => go(path),
+    });
+  }
   route();
 }
 
+window.__JCRIMZY_BOT_BOOT__ = boot;
 boot();

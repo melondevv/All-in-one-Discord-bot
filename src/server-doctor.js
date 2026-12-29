@@ -2,7 +2,7 @@
 // Everything here is deterministic: stored settings, live guild state and Discord permission
 // bitfields only. Nothing calls a network service or a language model, so the same server always
 // gets the same answer.
-import { PermissionFlagsBits as P } from 'discord.js';
+import { PermissionFlagsBits as P, PermissionsBitField } from 'discord.js';
 import { defaults, getGuild, guildSchema } from './settings.js';
 import { roleGrants, UserError } from './util.js';
 
@@ -131,7 +131,23 @@ function settingsFor(guild) {
 // ---- Permission simulator -------------------------------------------------
 
 // Discord's calculation, with a trace entry for every step that changed a bit. `effective` and
-// `denied` are raw bitfields, so callers that print JSON should use String(...) on them.
+// `denied` are raw bitfields for bit math; the result also carries a toJSON() so an API can send it
+// as it is (JSON cannot hold a BigInt).
+const printable = (result) => ({
+  ...result,
+  toJSON() {
+    return {
+      effective: result.effective.toString(),
+      denied: result.denied.toString(),
+      isAdmin: result.isAdmin,
+      isOwner: result.isOwner,
+      permissions: new PermissionsBitField(result.effective).toArray(),
+      deniedPermissions: new PermissionsBitField(result.denied).toArray(),
+      trace: result.trace,
+    };
+  },
+});
+
 export function simulatePermissions(guild, { channelId, roleIds, userId } = {}) {
   if (!guild?.id) throw new UserError('Pick a server first.');
   const channel = channelId ? channelById(guild, channelId) : null;
@@ -144,7 +160,7 @@ export function simulatePermissions(guild, { channelId, roleIds, userId } = {}) 
 
   if (userId && guild.ownerId === userId) {
     trace.push({ step: 'owner', source: 'Server owner', added: names(ALL), removed: [] });
-    return { effective: ALL, denied: 0n, isAdmin: true, isOwner: true, trace };
+    return printable({ effective: ALL, denied: 0n, isAdmin: true, isOwner: true, trace });
   }
 
   const listed = Array.isArray(roleIds) ? roleIds.map((role) => (typeof role === 'string' ? role : role?.id)).filter(Boolean) : roleIdsOf(member);
@@ -174,7 +190,7 @@ export function simulatePermissions(guild, { channelId, roleIds, userId } = {}) 
   }
   const guildLevel = effective;
 
-  if (!channel) return { effective, denied: 0n, isAdmin: has(effective, P.Administrator), isOwner: false, trace };
+  if (!channel) return printable({ effective, denied: 0n, isAdmin: has(effective, P.Administrator), isOwner: false, trace });
 
   const apply = (step, source, allow, deny) => {
     if (!allow && !deny) return;
@@ -219,7 +235,7 @@ export function simulatePermissions(guild, { channelId, roleIds, userId } = {}) 
     effective = ALL;
   }
 
-  return { effective, denied: guildLevel & ~effective, isAdmin: has(effective, P.Administrator), isOwner: false, trace };
+  return printable({ effective, denied: guildLevel & ~effective, isAdmin: has(effective, P.Administrator), isOwner: false, trace });
 }
 
 // ---- Server Doctor --------------------------------------------------------

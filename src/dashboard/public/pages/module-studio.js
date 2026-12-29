@@ -73,7 +73,7 @@ function ago(ms) {
 // Every key exists in src/icons.js; unknown modules fall back to the sliders icon.
 const MODULE_ICONS = {
   core: 'settings', auth: 'lock', permissions: 'shield', access: 'lock-open', security: 'shield-check', owner: 'crown',
-  moderation: 'gavel', automod: 'shield-alert', logging: 'scroll-text', welcome: 'hand', invites: 'user-plus',
+  moderation: 'gavel', automod: 'shield-alert', honeypot: 'shield-alert', logging: 'scroll-text', welcome: 'hand', invites: 'user-plus',
   leveling: 'chevrons-up', music: 'music', tickets: 'ticket', giveaways: 'gift', tempvoice: 'mic',
   autoresponder: 'message-square-text', rolemenus: 'mouse-pointer-click', suggestions: 'lightbulb', stickies: 'pin',
   autothreads: 'messages-square', events: 'calendar', workflows: 'zap', counting: 'hash', stats: 'chart-column',
@@ -258,7 +258,7 @@ async function resetCommandConfig(ctx, st) {
   st.commandBusy = true;
   ctx.refresh();
   try {
-    await ctx.del(`/modules/commands/${encodeURIComponent(entry.name)}`);
+    await ctx.post(`/modules/commands/${encodeURIComponent(entry.name)}/reset`, {});
     entry.customized = false;
     entry.config = { enabled: true, cooldownSec: 0, allowedChannels: [], blockedChannels: [], requiredRoles: [], exemptRoles: [], customDescription: '', customAlias: '', customResponse: '' };
     st.draft = clone(entry.config);

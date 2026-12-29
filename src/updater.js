@@ -15,9 +15,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { backupDatabase, dataDir, kv } from './db.js';
+import { backupDatabase, dataDir, dbPath, kv } from './db.js';
+import { brand } from './theme.js';
 import { musicStatus } from './features/music.js';
 import {
   clearPendingUpdate,
@@ -245,6 +246,8 @@ export function getUpdaterConfig() {
     intervalMinutes,
     deferDuringMusic: saved.deferDuringMusic,
     dmOwners: saved.dmOwners,
+    notifyUsers: saved.notifyUsers ?? [],
+    notifyChannel: saved.notifyChannel ?? null,
     quietHourUtc: saved.quietHourUtc,
     webhookConfigured: Boolean(process.env.UPDATE_WEBHOOK_SECRET),
     tokenConfigured: Boolean(process.env.UPDATE_TOKEN),
@@ -360,7 +363,8 @@ export function listBackups() {
       try {
         const info = statSync(full);
         if (!info.isDirectory()) return null;
-        return { name, createdAt: info.mtimeMs, hasDb: existsSync(join(full, 'melon.db')) };
+        const hasDb = existsSync(join(full, 'melon.db')) || existsSync(join(full, basename(dbPath)));
+        return { name, createdAt: info.mtimeMs, hasDb };
       } catch {
         return null;
       }
@@ -369,18 +373,87 @@ export function listBackups() {
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
+export function resolveUpdateRecipients(cfg = getUpdaterConfig(), client = state.client) {
+  const explicit = Array.isArray(cfg?.notifyUsers) ? cfg.notifyUsers.filter(Boolean) : [];
+  if (explicit.length) return [...new Set(explicit)];
+  return [...new Set(client?.owners ?? [])];
+}
+
+export async function sendUpdateMessage(text, { cfg = getUpdaterConfig(), client = state.client } = {}) {
+  const result = { attempted: 0, sent: 0, failed: 0, channelSent: false };
+  if (!client) return result;
+
+  if (cfg.dmOwners) {
+    const recipients = resolveUpdateRecipients(cfg, client);
+    result.attempted = recipients.length;
+    for (const id of recipients) {
+      const user = await client.users.fetch(id).catch(() => null);
+      if (!user) {
+        result.failed += 1;
+        continue;
+      }
+      const ok = await user.send({ content: text, allowedMentions: { parse: [] } })
+        .then(() => {
+          console.log(`[updater] Sent update notification DM to ${user.tag} (${id}).`);
+          return true;
+        })
+        .catch((err) => {
+          console.warn(`[updater] Could not DM ${id}: ${err.message}`);
+          return false;
+        });
+      if (ok) result.sent += 1;
+      else result.failed += 1;
+    }
+  }
+
+  if (cfg.notifyChannel) {
+    const ch = client.channels?.cache?.get(cfg.notifyChannel)
+      ?? await client.channels?.fetch?.(cfg.notifyChannel).catch(() => null);
+    if (ch?.isTextBased?.()) {
+      result.channelSent = await ch.send({ content: text, allowedMentions: { parse: [] } })
+        .then(() => true)
+        .catch((err) => {
+          console.warn(`[updater] Could not post update notification in channel ${cfg.notifyChannel}: ${err.message}`);
+          return false;
+        });
+    }
+  }
+  return result;
+}
+
+export async function sendTestUpdateNotification() {
+  const cfg = getUpdaterConfig();
+  if (!cfg.dmOwners && !cfg.notifyChannel) {
+    throw new UserError('Turn on update notifications or pick a notification channel first, then save your changes.');
+  }
+  const botName = brand().name || 'Melon';
+  const current = getCurrentBuild();
+  const text = `Test update notification for **${botName}** (\`v${current.version}\` · \`${current.label}\`). You will receive a message here when a new update is ready.`;
+  const res = await sendUpdateMessage(text, { cfg, client: state.client });
+  if (res.sent === 0 && !res.channelSent) {
+    throw new UserError('Could not deliver the test notification. Make sure the bot shares a server with the selected user(s) and their DMs are open, or check the notification channel permissions.');
+  }
+  return res;
+}
+
 async function notifyOwners(check) {
   if (!state.client || !check?.available || !check.latest?.ref) return;
   if (kv.get('updater:notifiedRef') === check.latest.ref) return;
   kv.set('updater:notifiedRef', check.latest.ref);
-  const headline = `A new update is available for **Melon**: \`${check.current.label}\` → \`${check.latest.label}\``;
+  const botName = brand().name || 'Melon';
+  const headline = `A new GitHub update is available for **${botName}**: \`${check.current.label}\` → \`${check.latest.label}\``;
   const detail = check.latest.title ? `\n> ${check.latest.title}` : '';
   const link = check.latest.url ? `\n${check.latest.url}` : '';
-  const text = `${headline}${detail}${link}\nRun \`/bot update\` or open Bot settings in the dashboard to install it.`;
-  for (const id of state.client.owners ?? []) {
-    const user = await state.client.users.fetch(id).catch(() => null);
-    await user?.send(text).catch(() => {});
-  }
+  const text = `${headline}${detail}${link}\nRun \`/bot update\` or open **Bot settings → Updates** in the dashboard to install it.`;
+  await sendUpdateMessage(text);
+}
+
+async function notifyOwnersApplied(fromLabel, toLabel, url, trigger) {
+  if (!state.client) return;
+  const botName = brand().name || 'Melon';
+  const link = url ? `\n${url}` : '';
+  const text = `Updated **${botName}** from \`${fromLabel}\` → \`${toLabel}\` (${trigger}). Restarting now!${link}`;
+  await sendUpdateMessage(text);
 }
 
 export async function checkForUpdates({ notify = false } = {}) {
@@ -464,7 +537,7 @@ export async function checkForUpdates({ notify = false } = {}) {
   state.lastError = null;
   kv.set('updater:lastCheck', result);
 
-  if (notify && available && cfg.dmOwners) {
+  if (notify && available && (cfg.dmOwners || cfg.notifyChannel)) {
     await notifyOwners(result);
   }
   return result;
@@ -592,6 +665,7 @@ export async function applyUpdate({ force = false, trigger = 'manual' } = {}) {
       appliedAt: Date.now(),
       backupDir,
       dbBackup,
+      dbPath,
       configBackup,
       codeBackupDir: null,
       addedFiles: [],
@@ -683,6 +757,9 @@ export async function applyUpdate({ force = false, trigger = 'manual' } = {}) {
     clearRollbackReport(dataDir);
     pruneBackups(join(dataDir, 'backups'));
     console.log(`[updater] Updated ${current.label} → ${latest.label} (${trigger}).`);
+    if (cfg.dmOwners || cfg.notifyChannel) {
+      await notifyOwnersApplied(current.label, latest.label, latest.url, trigger).catch(() => {});
+    }
 
     if (process.env.MELON_SUPERVISED === '1') {
       scheduleRestart(1500);

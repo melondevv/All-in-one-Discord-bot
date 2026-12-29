@@ -296,6 +296,8 @@ function stateOf(ctx) {
       error: null,
       payload: null,
       entries: [],
+      directory: [],
+      labels: null,
       total: null,
       limit: 50,
       offset: 0,
@@ -369,7 +371,9 @@ async function loadFeed(ctx, state, { quiet = false } = {}) {
     const payload = await ctx.fetch(`/accountability/actions?${feedQuery(feed)}`);
     feed.payload = payload;
     feed.entries = listFrom(payload, 'actions', 'activity', 'entries', 'items', 'rows');
-    feed.total = Number(pick(payload, 'total', 'count') ?? feed.entries.length);
+    feed.directory = listFrom(payload, 'staff').filter((entry) => entry && typeof entry === 'object');
+    feed.labels = asObject(pick(payload, 'labels')) ?? feed.labels;
+    feed.total = Number(pick(payload, 'total', 'count') ?? (feed.entries.length || feed.directory.length));
     feed.loaded = true;
   } catch (error) {
     feed.error = error.message;
@@ -385,7 +389,8 @@ async function loadStaffOptions(ctx, state) {
   feed.optionsLoading = true;
   try {
     const payload = await ctx.fetch('/accountability/staff?range=all');
-    feed.options = listFrom(payload, 'staff', 'entries', 'items');
+    const directory = asObject(pick(payload, 'staff'));
+    feed.options = listFrom(directory ?? payload, 'staff', 'entries', 'items');
     ctx.refresh();
   } catch {
     // The filter stays usable with "All staff"; this is only a convenience list.
@@ -478,10 +483,35 @@ function detailSummary(details) {
   return parts.length ? parts.join(' · ') : 'No details';
 }
 
+function feedSummary(state) {
+  const feed = state.feed;
+  const rows = feed.directory.map((entry) => {
+    const activity = asObject(pick(entry, 'activity')) ?? {};
+    const bySource = asObject(pick(activity, 'bySource')) ?? {};
+    const byAction = asObject(pick(activity, 'byAction')) ?? {};
+    return h('tr', null,
+      h('td', null,
+        h('div', { style: { display: 'flex', flexDirection: 'column' } },
+          h('span', null, text(pick(entry, 'name'), 'Unknown staff member')),
+          h('span', { class: 'field-hint mono' }, text(pick(entry, 'id'), '')))),
+      h('td', { class: 'num' }, numberText(Number(activity.total) || 0)),
+      h('td', null, badge(`${numberText(Number(bySource.bot) || 0)} bot`, 'info')),
+      h('td', null, badge(`${numberText(Number(bySource.discord_audit) || 0)} audit log`, 'warning')),
+      h('td', { class: 'num' }, numberText(punishmentCount(byAction))),
+      h('td', { class: 'num' }, stamp(pick(activity, 'lastActivityAt'))));
+  });
+  return h('div', { style: STACK },
+    alert('info', 'activity',
+      h('p', null, 'This endpoint returned per-staff totals rather than individual rows. Counts are shown exactly as recorded, with bot actions and Discord audit-log actions kept apart.'),
+      h('p', { class: 'field-hint' }, 'Open Staff Profiles for one member to see their full action breakdown and timeline.')),
+    table([['Staff member', ''], ['Recorded', 'num'], ['From the bot', ''], ['From the audit log', ''], ['Punishments', 'num'], ['Last recorded', 'num']], rows));
+}
+
 function feedTable(ctx, state) {
   const feed = state.feed;
   if (feed.error) return errorBox(feed.error, () => loadFeed(ctx, state));
   if (!feed.loaded) return loadingRow('Loading recorded actions…');
+  if (!feed.entries.length && feed.directory.length) return feedSummary(state);
   if (!feed.entries.length) {
     return empty('No staff actions match these filters. When staff use moderation, tickets, applications or dashboard tools, the recorded actions appear here.');
   }
@@ -539,7 +569,8 @@ async function loadDirectory(ctx, state) {
   staff.error = null;
   ctx.refresh();
   try {
-    staff.payload = await ctx.fetch(`/accountability/staff?range=${encodeURIComponent(staff.range)}`);
+    const payload = await ctx.fetch(`/accountability/staff?range=${encodeURIComponent(staff.range)}`);
+    staff.payload = asObject(pick(payload, 'staff')) ?? payload;
     staff.loaded = true;
   } catch (error) {
     staff.error = error.message;
@@ -558,7 +589,8 @@ async function loadProfile(ctx, state, id) {
   staff.profileLoading = true;
   ctx.refresh();
   try {
-    staff.profile = await ctx.fetch(`/accountability/staff/${encodeURIComponent(id)}?range=${encodeURIComponent(staff.range)}`);
+    const payload = await ctx.fetch(`/accountability/staff/${encodeURIComponent(id)}?range=${encodeURIComponent(staff.range)}`);
+    staff.profile = asObject(pick(payload, 'profile')) ?? payload;
   } catch (error) {
     staff.profileError = error.message;
   } finally {
@@ -932,8 +964,9 @@ async function loadReviews(ctx, state) {
   if (reviews.severity !== 'all') params.set('severity', reviews.severity);
   try {
     const payload = await ctx.fetch(`/accountability/reviews?${params.toString()}`);
-    reviews.payload = payload;
-    reviews.cases = listFrom(payload, 'cases', 'reviews', 'items', 'entries');
+    const container = asObject(pick(payload, 'cases')) ?? payload;
+    reviews.payload = container;
+    reviews.cases = listFrom(container, 'cases', 'reviews', 'items', 'entries');
     reviews.loaded = true;
   } catch (error) {
     reviews.error = error.message;

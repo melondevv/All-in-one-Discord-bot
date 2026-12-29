@@ -27,7 +27,7 @@ import { getBot, getGuild, MODULES } from './settings.js';
 import { checkCommandGate, recordModuleError, recordModuleRun } from './module-manager.js';
 import { executeCustomCommandV2, startCustomCommandScheduler } from './custom-cmd-builder.js';
 import { startMonitoring } from './monitoring.js';
-import { startPresenceRotator } from './branding-engine.js';
+import { getBotBrandingConfig, resolvePresenceText, startPresenceRotator, stopPresenceRotator } from './branding-engine.js';
 import { installConsoleHook } from './control-center.js';
 import { startJobScheduler } from './job-scheduler.js';
 import { registerSecretLeakGuard } from './security-guards.js';
@@ -41,6 +41,7 @@ import utility from './features/utility.js';
 import moderation from './features/moderation.js';
 import temproles from './features/temproles.js';
 import automod from './features/automod.js';
+import honeypot from './features/honeypot.js';
 import logging from './features/logging.js';
 import invites from './features/invites.js';
 import welcome from './features/welcome.js';
@@ -81,7 +82,7 @@ import shieldFeature from './features/shield.js';
 import communityPlus from './features/community-plus.js';
 
 export const FEATURES = [
-  utility, moderation, temproles, automod, logging, invites, welcome, leveling, music, tickets, giveaways, tempvoice,
+  utility, moderation, temproles, automod, honeypot, logging, invites, welcome, leveling, music, tickets, giveaways, tempvoice,
   autoresponder, rolemenus, suggestions, sticky, autothreads, events, workflows, counting, stats, starboard, schedules, customcommands, minecraft,
   alerts, fun, games, emojis, owner,
   verification, applications, punishContext, approvals, accountability,
@@ -136,6 +137,7 @@ async function route(interaction, { commands, components }) {
     }
 
     let run;
+    let currentCommand = null;
     if (interaction.isChatInputCommand()) {
       const entry = commands.get(interaction.commandName);
       if (!entry) {
@@ -149,6 +151,7 @@ async function route(interaction, { commands, components }) {
         return;
       }
       feature = entry.feature;
+      currentCommand = entry.command;
       if (interaction.inGuild()) {
         const gate = checkCommandGate(interaction.guildId, interaction.commandName, {
           member: interaction.member,
@@ -182,7 +185,10 @@ async function route(interaction, { commands, components }) {
       await run();
       return;
     }
-    if (feature.module && !getGuild(interaction.guildId).modules[feature.module]) {
+    const allowedWhileOff = typeof currentCommand?.allowWhenDisabled === 'function'
+      ? currentCommand.allowWhenDisabled(interaction)
+      : Boolean(currentCommand?.allowWhenDisabled);
+    if (feature.module && !allowedWhileOff && !getGuild(interaction.guildId).modules[feature.module]) {
       await fail(interaction, disabledMessage(feature, interaction));
       return;
     }
@@ -221,9 +227,10 @@ export function applyPresence(client) {
   const p = getBot().presence;
   const status = p.status || config.presence.status;
   const type = p.type || config.presence.type;
-  const text = p.text || config.presence.text;
-  const activity = text ? { type: ActivityType[type], name: text, ...(type === 'Custom' ? { state: text } : {}) } : null;
-  client.user.setPresence({ status, activities: activity ? [activity] : [] });
+  const rawText = p.text || config.presence.text;
+  const text = rawText ? resolvePresenceText(rawText, client) : '';
+  const activity = text ? { type: ActivityType[type] ?? ActivityType.Watching, name: text, ...(type === 'Custom' ? { state: text } : {}) } : null;
+  client.user?.setPresence({ status, activities: activity ? [activity] : [] });
 }
 
 // Bot owners: the application owner (or every team member) plus OWNER_IDS from .env.
@@ -254,7 +261,7 @@ export async function startBot() {
       GatewayIntentBits.GuildScheduledEvents,
       GatewayIntentBits.GuildInvites,
     ],
-    partials: [Partials.Message, Partials.Channel, Partials.GuildMember, Partials.Reaction],
+    partials: [Partials.Message, Partials.Channel, Partials.GuildMember, Partials.Reaction, Partials.User],
     // Templates written by server admins may mention users and roles, never @everyone.
     allowedMentions: { parse: ['users', 'roles'], repliedUser: false },
   });
@@ -277,8 +284,12 @@ export async function startBot() {
   console.log(`[bot] Logged in as ${client.user.tag} in ${client.guilds.cache.size} servers.`);
   await loadOwners(client);
   await startAccess(client);
+  stopPresenceRotator();
   applyPresence(client);
-  startPresenceRotator(client);
+  const brandingPresence = getBotBrandingConfig().presence;
+  if (brandingPresence?.rotate && brandingPresence.activities?.length > 1) {
+    startPresenceRotator(client);
+  }
   startMonitoring(client);
   startCustomCommandScheduler(client);
   startJobScheduler(client);

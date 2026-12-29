@@ -3009,12 +3009,12 @@ export const customizationStudioPage = {
 
   render(ctx) {
     const st = (ctx.ui.customizationStudio ??= initialState(ctx));
-    if (!st.loaded && !st.loading) loadWorkspace(ctx, st);
-    if (!st.presetsLoaded && !st.presetsLoading) loadThemes(ctx, st);
+    if (!st.loaded && !st.loading && !st.error) loadWorkspace(ctx, st);
+    if (!st.presetsLoaded && !st.presetsLoading && !st.presetsError) loadThemes(ctx, st);
     if (st.tab === 'branding') {
-      if (!st.brandingLoaded && !st.brandingLoading) loadBranding(ctx, st);
-      if (!st.botLoaded) loadBotBranding(ctx, st);
-      if (!st.domainLoaded) loadDomain(ctx, st);
+      if (!st.brandingLoaded && !st.brandingLoading && !st.brandingError) loadBranding(ctx, st);
+      if (!st.botLoaded && !st.botLoading && !st.botError) loadBotBranding(ctx, st);
+      if (!st.domainLoaded && !st.domainLoading && !st.domainError) loadDomain(ctx, st);
     }
 
     const root = h('div', { class: 'studio', id: 'customization-studio' },

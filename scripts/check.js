@@ -1114,6 +1114,369 @@ await test('dashboard: permission editor refuses escalation and locked roles', a
 });
 
 const { closeDatabase } = await import('../src/db.js');
+
+await test('honeypot: setup, softban order, recovery invite, dedup, exemptions and fallback', async () => {
+  const { ChannelType, PermissionFlagsBits: P, PermissionsBitField } = await import('discord.js');
+  const hp = await import('../src/features/honeypot.js');
+  const { sql } = await import('../src/db.js');
+
+  assert.equal(hp.sanitizeTrapChannelName("Don't Send Messages!!"), 'dont-send-messages');
+  assert.equal(hp.sanitizeTrapChannelName('   '), 'dont-send-messages');
+
+  const gid = '100000000000000161';
+  const events = [];
+  const createdChannels = new Map();
+  const generalChannel = {
+    id: '200000000000000160',
+    name: 'general',
+    type: ChannelType.GuildText,
+    isTextBased: () => true,
+    permissionsFor: () => new PermissionsBitField([P.ViewChannel, P.CreateInstantInvite]),
+    createInvite: async (opts) => {
+      events.push(`invite:${opts.maxUses}`);
+      return { url: 'https://discord.gg/recover123' };
+    },
+  };
+  createdChannels.set(generalChannel.id, generalChannel);
+  const logMessages = [];
+  const logChannel = {
+    id: '200000000000000169',
+    name: 'mod-log',
+    type: ChannelType.GuildText,
+    isTextBased: () => true,
+    send: async (payload) => { logMessages.push(payload); },
+  };
+  createdChannels.set(logChannel.id, logChannel);
+
+  const bansCreated = [];
+  const bansRemoved = [];
+  const guild = {
+    id: gid,
+    name: 'Test Server',
+    ownerId: 'owner1',
+    rulesChannel: null,
+    systemChannel: generalChannel,
+    members: {
+      me: {
+        id: 'bot1',
+        user: { id: 'bot1', username: 'Melon', toString: () => '<@bot1>' },
+        permissions: new PermissionsBitField([P.ManageChannels, P.BanMembers, P.KickMembers, P.ModerateMembers, P.ViewChannel, P.SendMessages, P.EmbedLinks]),
+        roles: { highest: { position: 7, comparePositionTo: (r) => 7 - r.position } },
+      },
+    },
+    channels: {
+      cache: createdChannels,
+      create: async (opts) => {
+        const ch = {
+          id: '200000000000000161',
+          name: opts.name,
+          type: opts.type,
+          parentId: null,
+          isTextBased: () => true,
+          permissionsFor: () => new PermissionsBitField([P.ViewChannel, P.SendMessages, P.EmbedLinks, P.ManageMessages]),
+          sent: [],
+          send: async (payload) => {
+            const m = { id: '300000000000000161', payload };
+            ch.sent.push(m);
+            return m;
+          },
+        };
+        createdChannels.set(ch.id, ch);
+        return ch;
+      },
+    },
+    bans: {
+      create: async (uid, opts) => {
+        events.push(`ban:${uid}:${opts.deleteMessageSeconds}`);
+        bansCreated.push({ uid, opts });
+      },
+      remove: async (uid) => {
+        events.push(`unban:${uid}`);
+        bansRemoved.push(uid);
+      },
+    },
+  };
+
+  const setup = await hp.setupHoneypotChannel(guild, { channelName: "Don't Send Messages", actorName: 'admin' });
+  assert.equal(setup.created, true);
+  assert.equal(setup.channel.name, 'dont-send-messages');
+  assert.equal(setup.settings.modules.honeypot, true);
+  assert.equal(setup.settings.honeypot.channel, setup.channel.id);
+  assert.equal(setup.settings.honeypot.messageId, '300000000000000161');
+  assert.match(setup.channel.sent[0].payload.embeds[0].data.title, /DO NOT SEND MESSAGES HERE/);
+
+  // Configure log channel to verify trap logs.
+  settings.patchGuild(gid, { honeypot: { logChannel: logChannel.id } });
+
+  const makeMember = (id, { pos = 2, perms = [], roles = [], kickable = true } = {}) => ({
+    id,
+    kickable,
+    moderatable: true,
+    permissions: new PermissionsBitField(perms),
+    roles: {
+      cache: new Map(roles.map((r) => [r, { id: r }])),
+      highest: { position: pos, comparePositionTo: (other) => pos - other.position },
+    },
+    kick: async (reason) => { events.push(`kick:${id}:${reason}`); },
+    timeout: async (ms) => { events.push(`timeout:${id}:${ms}`); },
+  });
+
+  const makeMsg = (userId, memberOpts = {}, content = 'FREE MRBEAST $1000') => {
+    const dms = [];
+    const msg = {
+      guildId: gid,
+      channelId: setup.channel.id,
+      guild,
+      channel: setup.channel,
+      client: { user: guild.members.me.user },
+      inGuild: () => true,
+      content,
+      attachments: new Map([['a1', { name: 'mrbeast.png', url: 'https://cdn.discordapp.com/mrbeast.png' }]]),
+      author: {
+        id: userId,
+        username: `user_${userId}`,
+        bot: false,
+        toString: () => `<@${userId}>`,
+        send: async (payload) => {
+          events.push(`dm:${userId}`);
+          dms.push(payload);
+        },
+      },
+      member: makeMember(userId, memberOpts),
+      deleted: false,
+      delete: async () => {
+        events.push(`delete:${userId}`);
+        msg.deleted = true;
+      },
+      dms,
+    };
+    return msg;
+  };
+
+  // Staff member is ignored by default (ignoreStaff: true).
+  const modMsg = makeMsg('mod1', { perms: [P.ManageMessages] });
+  assert.equal(hp.shouldTrapMessage(modMsg, settings.getGuild(gid)), false);
+  // Server owner is always ignored even if ignoreStaff is off.
+  settings.patchGuild(gid, { honeypot: { ignoreStaff: false } });
+  assert.equal(hp.shouldTrapMessage(makeMsg('owner1'), settings.getGuild(gid)), false);
+  assert.equal(hp.shouldTrapMessage(modMsg, settings.getGuild(gid)), true, 'staff trapped when ignoreStaff is off');
+  settings.patchGuild(gid, { honeypot: { ignoreStaff: true, exemptRoles: ['300000000000000169'] } });
+  assert.equal(hp.shouldTrapMessage(makeMsg('vip1', { roles: ['300000000000000169'] }), settings.getGuild(gid)), false);
+
+  // Compromised normal member triggers softban: delete -> invite -> DM -> ban(86400) -> unban.
+  const victim = makeMsg('hacked1');
+  const res = await hp.handleHoneypotMessage(victim);
+  assert.equal(res.triggered, true);
+  assert.equal(res.actionTaken, 'softban');
+  assert.equal(res.dmed, true);
+  assert.equal(res.inviteLink, 'https://discord.gg/recover123');
+  assert.equal(victim.deleted, true);
+  assert.deepEqual(events, [
+    'delete:hacked1',
+    'invite:1',
+    'dm:hacked1',
+    'ban:hacked1:86400',
+    'unban:hacked1',
+  ]);
+  assert.equal(victim.dms[0].content, 'https://discord.gg/recover123');
+  assert.match(victim.dms[0].embeds[0].data.description, /reset your Discord password/i);
+  assert.equal(logMessages.length, 1);
+  assert.match(logMessages[0].embeds[0].data.title, /Honeypot trap triggered/);
+
+  const savedCase = sql('SELECT * FROM cases WHERE guild_id = ? AND user_id = ?').get(gid, 'hacked1');
+  assert.equal(savedCase.action, 'softban');
+
+  // Rapid duplicate message from the same user is deleted without re-banning.
+  const dup = makeMsg('hacked1');
+  const dupRes = await hp.handleHoneypotMessage(dup);
+  assert.equal(dup.deleted, true);
+  assert.equal(dupRes.deduplicated, true);
+  assert.equal(bansCreated.length, 1);
+
+  // Fallback to kick if bot lacks BanMembers.
+  events.length = 0;
+  guild.members.me.permissions = new PermissionsBitField([P.KickMembers]);
+  const res2 = await hp.handleHoneypotMessage(makeMsg('hacked2'));
+  assert.equal(res2.actionTaken, 'kick');
+  assert.ok(events.some((e) => e.startsWith('kick:hacked2:')));
+
+  // Higher-role member is never banned; message is deleted and warning logged.
+  events.length = 0;
+  guild.members.me.permissions = new PermissionsBitField([P.BanMembers]);
+  const highRes = await hp.handleHoneypotMessage(makeMsg('highrole1', { pos: 9 }));
+  assert.equal(highRes.actionTaken, 'delete_only');
+  assert.equal(highRes.reason, 'hierarchy');
+
+  // Uncached member (message.member === null) is fetched from guild.members.fetch and still trapped.
+  events.length = 0;
+  guild.members.fetch = async (uid) => makeMember(uid, { pos: 1 });
+  const uncachedMsg = makeMsg('uncached1');
+  uncachedMsg.member = null;
+  const uncachedRes = await hp.handleHoneypotMessage(uncachedMsg);
+  assert.equal(uncachedRes.triggered, true);
+  assert.equal(uncachedRes.actionTaken, 'softban');
+
+  // Invite permissions include CreateInstantInvite for recovery invites, and /honeypot setup stays allowed when disabled.
+  assert.ok(new PermissionsBitField(util.INVITE_PERMISSIONS).has(P.CreateInstantInvite));
+  const hpCmd = hp.default.commands[0];
+  assert.equal(hpCmd.allowWhenDisabled({ options: { getSubcommand: () => 'setup' } }), true);
+  assert.equal(hpCmd.allowWhenDisabled({ options: { getSubcommand: () => 'disable' } }), false);
+});
+
+await test('rolemenus: reaction roles parse, match, publish and handle reactions', async () => {
+  const { PermissionFlagsBits: P, PermissionsBitField } = await import('discord.js');
+  const rm = await import('../src/features/rolemenus.js');
+
+  assert.equal(rm.parseEmoji('🔥').reactKey, '🔥');
+  assert.equal(rm.parseEmoji('<:melon:123456789012345678>').reactKey, '123456789012345678');
+  assert.ok(rm.emojiMatches('❤️', { id: null, name: '❤' }), 'variation selector ignored');
+  assert.ok(rm.emojiMatches('<:melon:123456789012345678>', { id: '123456789012345678', name: 'melon' }));
+  assert.ok(!rm.emojiMatches('🔥', { id: '123456789012345678', name: '🔥' }));
+
+  const gid = '100000000000000162';
+  const r1 = { id: '300000000000000161', name: 'Red', position: 2, managed: false, permissions: new PermissionsBitField([]), guild: { ownerId: 'owner' } };
+  const r2 = { id: '300000000000000162', name: 'Blue', position: 2, managed: false, permissions: new PermissionsBitField([]), guild: { ownerId: 'owner' } };
+  const reacted = [];
+  const msg = {
+    id: '400000000000000161',
+    reactions: { cache: new Map() },
+    react: async (key) => { reacted.push(key); },
+  };
+  const ch = {
+    id: '200000000000000162',
+    name: 'roles',
+    isTextBased: () => true,
+    permissionsFor: () => new PermissionsBitField([P.SendMessages, P.EmbedLinks, P.AddReactions, P.ReadMessageHistory]),
+    send: async () => msg,
+  };
+  const guild = {
+    id: gid,
+    name: 'Role Guild',
+    memberCount: 10,
+    ownerId: 'owner',
+    client: { user: { id: 'bot1' } },
+    channels: { cache: new Map([[ch.id, ch]]) },
+    roles: { cache: new Map([[r1.id, r1], [r2.id, r2]]) },
+    members: { me: { roles: { highest: { position: 7, comparePositionTo: (r) => 7 - r.position } } } },
+  };
+
+  const menu = {
+    channel: ch.id,
+    title: 'Colors',
+    description: 'React to pick',
+    messageId: null,
+    style: 'reactions',
+    single: true,
+    requiredRole: null,
+    roles: [
+      { role: r1.id, label: 'Red', emoji: '🔴' },
+      { role: r2.id, label: 'Blue', emoji: '🔵' },
+    ],
+  };
+  const postedId = await rm.publishMenu(guild, menu, { id: 'owner' });
+  assert.equal(postedId, msg.id);
+  assert.deepEqual(reacted, ['🔴', '🔵']);
+
+  settings.patchGuild(gid, { modules: { rolemenus: true }, rolemenus: { menus: [{ ...menu, messageId: postedId }] } });
+  const held = new Set([r1.id]);
+  const memberObj = {
+    id: 'u50',
+    roles: {
+      cache: { has: (id) => held.has(id) },
+      add: async (id) => { held.add(id); },
+      remove: async (ids) => { for (const id of [].concat(ids)) held.delete(id); },
+    },
+  };
+  guild.members.fetch = async () => memberObj;
+  const removedReactionUsers = [];
+  msg.guild = guild;
+  msg.reactions.cache.set('r1', { emoji: { id: null, name: '🔴' }, users: { remove: async (uid) => { removedReactionUsers.push(uid); } } });
+
+  await rm.handleReaction({ partial: false, emoji: { id: null, name: '🔵' }, message: msg, users: { remove: async () => {} } }, { id: 'u50', bot: false, partial: false }, true);
+  assert.ok(held.has(r2.id) && !held.has(r1.id), 'single-select swaps reaction role');
+  assert.deepEqual(removedReactionUsers, ['u50'], 'previous single-select reaction removed');
+
+  await rm.handleReaction({ partial: false, emoji: { id: null, name: '🔵' }, message: msg, users: { remove: async () => {} } }, { id: 'u50', bot: false, partial: false }, false);
+  assert.ok(!held.has(r2.id), 'unreacting removes the role');
+});
+
+await test('settings & updater: appearance presence, notification recipients and rollback dbPath', async () => {
+  const upd = await import('../src/updater.js');
+  const { copyCodeTree, rollbackPendingUpdate } = await import('../src/rollback.js');
+
+  const gid = '100000000000000163';
+  const nextGuild = settings.patchGuild(gid, {
+    appearance: { presence: { status: 'dnd', type: 'Listening', text: '{members} users' } },
+  });
+  assert.equal(nextGuild.appearance.presence.status, 'dnd');
+  assert.equal(nextGuild.appearance.presence.type, 'Listening');
+  assert.equal(nextGuild.appearance.presence.text, '{members} users');
+
+  const nextBot = settings.patchBot({
+    updater: {
+      dmOwners: true,
+      notifyUsers: ['100000000000000201', '100000000000000202'],
+      notifyChannel: '200000000000000201',
+    },
+  });
+  assert.deepEqual(nextBot.updater.notifyUsers, ['100000000000000201', '100000000000000202']);
+  assert.equal(nextBot.updater.notifyChannel, '200000000000000201');
+
+  const sentTo = [];
+  const channelMsgs = [];
+  const fakeClient = {
+    owners: new Set(['100000000000000999']),
+    users: {
+      fetch: async (id) => ({
+        id,
+        tag: `u${id}`,
+        send: async (payload) => { sentTo.push({ id, content: payload.content }); },
+      }),
+    },
+    channels: {
+      cache: new Map([['200000000000000201', { isTextBased: () => true, send: async (payload) => { channelMsgs.push(payload.content); } }]]),
+    },
+  };
+
+  assert.deepEqual(upd.resolveUpdateRecipients({ notifyUsers: ['100000000000000201'] }, fakeClient), ['100000000000000201']);
+  assert.deepEqual(upd.resolveUpdateRecipients({ notifyUsers: [] }, fakeClient), ['100000000000000999'], 'empty notifyUsers falls back to owners');
+
+  const delivery = await upd.sendUpdateMessage('Update ready!', {
+    cfg: { dmOwners: true, notifyUsers: ['100000000000000201', '100000000000000202'], notifyChannel: '200000000000000201' },
+    client: fakeClient,
+  });
+  assert.equal(delivery.sent, 2);
+  assert.equal(delivery.channelSent, true);
+  assert.deepEqual(sentTo.map((x) => x.id), ['100000000000000201', '100000000000000202']);
+  assert.equal(channelMsgs.length, 1);
+
+  // copyCodeTree preserves downstream custom files inside src/.
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'melon-tree-'));
+  const srcTree = join(tmpRoot, 'incoming');
+  const dstTree = join(tmpRoot, 'live');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(join(srcTree, 'src'), { recursive: true });
+  mkdirSync(join(dstTree, 'src'), { recursive: true });
+  writeFileSync(join(srcTree, 'src', 'bot.js'), 'new-bot');
+  writeFileSync(join(dstTree, 'src', 'bot.js'), 'old-bot');
+  writeFileSync(join(dstTree, 'src', 'hub-sync.js'), 'custom-local');
+  copyCodeTree(srcTree, dstTree);
+  assert.equal(readFileSync(join(dstTree, 'src', 'bot.js'), 'utf8'), 'new-bot');
+  assert.equal(readFileSync(join(dstTree, 'src', 'hub-sync.js'), 'utf8'), 'custom-local', 'local custom file inside src/ preserved');
+
+  // rollbackPendingUpdate restores pending.dbPath instead of hardcoding melon.db.
+  const rbData = join(tmpRoot, 'data');
+  mkdirSync(rbData, { recursive: true });
+  const customDb = join(rbData, 'custom-bot.db');
+  const backupDb = join(rbData, 'backup.db');
+  writeFileSync(customDb, 'broken-db');
+  writeFileSync(backupDb, 'good-db');
+  const rb = rollbackPendingUpdate({ dbBackup: backupDb, dbPath: customDb, installType: 'tarball' }, { rootDir: dstTree, dataDir: rbData, reason: 'test' });
+  assert.equal(rb.ok, true);
+  assert.equal(readFileSync(customDb, 'utf8'), 'good-db');
+  rmSync(tmpRoot, { recursive: true, force: true });
+});
+
 closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 

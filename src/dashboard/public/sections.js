@@ -1,8 +1,8 @@
 // Every dashboard page: the settings form and the live Discord preview beside it.
 // Previews use the bot's real message formats (see src/features/*) with the draft settings.
 import {
-  ago, alert, button, channelOptions, color, count, dcEmpty, discord, duration, emoji, fid, fill, group, h,
-  icon, message, multi, number, pickEmoji, roleOptions, segmented, select, text, toggle, words,
+  ago, alert, button, channelOptions, color, count, dcEmpty, discord, duration, emoji, fid, field, fill, group, h,
+  icon, message, multi, number, pickEmoji, roleOptions, segmented, select, text, toggle, withApiBase, words,
 } from '/ui.js';
 import { auditPage, exportImportGroup } from '/pages/phase2.js';
 import { embedsStudioPage } from '/pages/embeds-studio.js';
@@ -37,6 +37,7 @@ export const GROUPS = ['Server', 'Customize', 'Safety', 'Community', 'Tools'];
 export const MODULE_INFO = {
   moderation: ['gavel', 'Ban, kick, time out and warn members. Every action gets a numbered case.'],
   automod: ['shield-alert', 'Removes invites, links, banned words, mass mentions, caps and spam.'],
+  honeypot: ['shield-alert', 'Decoy channel that traps compromised accounts, purges spam, and sends a recovery DM.'],
   logging: ['scroll-text', 'Posts deleted and edited messages, joins, leaves, role changes and bans to a channel.'],
   welcome: ['hand', 'Greets new members, gives join roles and says goodbye.'],
   invites: ['user-plus', 'Tracks who invited each new member, counts leaves and fake accounts, and hands out reward roles.'],
@@ -46,7 +47,7 @@ export const MODULE_INFO = {
   giveaways: ['gift', 'Giveaways members enter with a button. Start one with /giveaway start.'],
   tempvoice: ['mic', 'Joining a lobby channel creates a voice room the member controls.'],
   autoresponder: ['message-square-text', 'Replies automatically when a message matches a trigger.'],
-  rolemenus: ['mouse-pointer-click', 'Messages with buttons that give and remove roles.'],
+  rolemenus: ['mouse-pointer-click', 'Messages with buttons, dropdowns, or reaction roles that give and remove roles.'],
   suggestions: ['lightbulb', 'Members post ideas with /suggest and vote on them.'],
   stickies: ['pin', 'Keeps a message at the bottom of a channel. Set one with /sticky create.'],
   autothreads: ['messages-square', 'Every message in chosen channels gets its own thread.'],
@@ -77,9 +78,12 @@ const TONES = [
 ];
 
 const ACTIONS = {
-  ban: ['Ban', 'error'], unban: ['Unban', 'success'], kick: ['Kick', 'error'],
+  ban: ['Ban', 'error'], softban: ['Softban', 'error'], unban: ['Unban', 'success'], kick: ['Kick', 'error'],
   timeout: ['Timeout', 'warning'], untimeout: ['Timeout removed', 'success'], warn: ['Warning', 'warning'],
 };
+
+const PRESENCE = { online: ['Online', '#23a55a'], idle: ['Idle', '#f0b232'], dnd: ['Do not disturb', '#f23f43'], invisible: ['Invisible', '#80848e'] };
+const ACTIVITY = { Playing: 'Playing ', Listening: 'Listening to ', Watching: 'Watching ', Competing: 'Competing in ', Custom: '' };
 
 // ---- Preview helpers ------------------------------------------------------------------------
 
@@ -308,18 +312,48 @@ const overview = {
 
 const appearance = {
   key: 'appearance', label: 'Appearance', icon: 'palette', group: 'Server',
-  intro: 'The colors and emojis the bot uses in this server. Anything left on default follows the bot-wide settings.',
-  form: (ctx) => [
-    colorsGroup(ctx, 'appearance.colors', (tone) => ctx.me.botPalette[tone]),
-    emojiGroup(ctx, 'appearance.emojis', {
-      fallback: (key) => ctx.me.botEmojis[key],
-      serverEmojis: ctx.data.emojis,
-      appEmojis: ctx.me.appEmojis,
-      intro: 'Pick any emoji from this server or the bot, or paste one. Bots can use emojis from servers they are in.',
-    }),
-    importGroup(ctx),
-  ],
-  preview: (ctx) => themePreview(ctx),
+  intro: 'Customize the bot\'s live Discord status, colors, and emojis for this server. Anything left on default follows the bot-wide settings.',
+  form: (ctx) => {
+    const defP = ctx.me.botPresence || { defaultStatus: 'online', defaultType: 'Watching', defaultText: '' };
+    return [
+      group('Bot status & activity', 'What members see under the bot\'s name in Discord (Watching, Playing, Listening, Competing, or Custom). Supports {members} and {servers}.',
+        select(ctx, 'appearance.presence.status', 'Online status', null,
+          Object.entries(PRESENCE).map(([value, [label]]) => ({ value, label })),
+          { none: `Default (${PRESENCE[defP.defaultStatus]?.[0] ?? defP.defaultStatus})`, empty: '' }),
+        select(ctx, 'appearance.presence.type', 'Activity type', null,
+          Object.keys(ACTIVITY).map((value) => ({ value, label: value === 'Custom' ? 'Custom status' : value })),
+          { none: `Default (${defP.defaultType})`, empty: '' }),
+        text(ctx, 'appearance.presence.text', 'Activity text', 'Shown right next to Watching / Playing / Listening, or by itself for Custom status.',
+          { max: 128, placeholder: defP.defaultText || '/help · {members} members' })),
+      colorsGroup(ctx, 'appearance.colors', (tone) => ctx.me.botPalette[tone]),
+      emojiGroup(ctx, 'appearance.emojis', {
+        fallback: (key) => ctx.me.botEmojis[key],
+        serverEmojis: ctx.data.emojis,
+        appEmojis: ctx.me.appEmojis,
+        intro: 'Pick any emoji from this server or the bot, or paste one. Bots can use emojis from servers they are in.',
+      }),
+      importGroup(ctx),
+    ];
+  },
+  preview: (ctx) => {
+    const defP = ctx.me.botPresence || { defaultStatus: 'online', defaultType: 'Watching', defaultText: '' };
+    const status = ctx.get('appearance.presence.status') || defP.defaultStatus || 'online';
+    const type = ctx.get('appearance.presence.type') || defP.defaultType || 'Watching';
+    const rawActivity = ctx.get('appearance.presence.text') || defP.defaultText || '';
+    const activity = rawActivity
+      .replaceAll('{members}', String(ctx.data?.guild?.memberCount ?? 100))
+      .replaceAll('{servers}', '1');
+    return [
+      h('div', { class: 'dc dc-member' },
+        h('span', { class: 'dc-member-avatar' },
+          h('img', { src: ctx.bot.avatar, alt: '' }),
+          h('span', { class: 'dc-status', style: { '--status': PRESENCE[status]?.[1] ?? '#80848e' }, title: PRESENCE[status]?.[0] })),
+        h('span', null,
+          h('span', { class: 'dc-member-name' }, ctx.bot.name, h('span', { class: 'dc-tag' }, 'APP')),
+          activity && h('span', { class: 'dc-member-activity' }, `${ACTIVITY[type] ?? ''}${activity}`))),
+      discord(...themePreview(ctx)),
+    ];
+  },
 };
 
 const modules = {
@@ -402,6 +436,218 @@ const automod = {
   },
 };
 
+const HONEYPOT_PURGE_OPTIONS = [
+  ['0', "Don't delete older messages"],
+  ['3600', 'Last 1 hour'],
+  ['21600', 'Last 6 hours'],
+  ['86400', 'Last 24 hours (recommended)'],
+  ['604800', 'Last 7 days'],
+];
+
+const HONEYPOT_ACTION_VERBS = {
+  softban: 'softbanned',
+  kick: 'kicked',
+  timeout: 'timed out',
+  ban: 'banned',
+};
+
+const honeypot = {
+  key: 'honeypot', module: 'honeypot', label: 'Honeypot trap', icon: 'shield-alert', group: 'Safety',
+  intro: 'Catches compromised accounts and spam bots (such as fake giveaway or scam image spammers) in a decoy channel like #dont-send-messages, DMs them a password-reset warning with a rejoin invite, and softbans them to purge their spam.',
+  form(ctx) {
+    const hp = ctx.get('honeypot');
+    const enabled = Boolean(ctx.get('modules.honeypot'));
+    const busy = Boolean(ctx.ui.honeypotBusy);
+    const canRejoin = hp.action === 'softban' || hp.action === 'kick';
+    const pickedChannelName = hp.channel ? ctx.channel(hp.channel) : null;
+    const savedChannelId = ctx.data?.settings?.honeypot?.channel ?? null;
+    const cleanNewName = (hp.channelName || 'dont-send-messages').replace(/^#/, '').trim() || 'dont-send-messages';
+
+    const createChannel = async () => {
+      const latest = ctx.get('honeypot');
+      const nameToCreate = (latest.channelName || 'dont-send-messages').replace(/^#/, '').trim() || 'dont-send-messages';
+      ctx.ui.honeypotBusy = true;
+      ctx.refresh();
+      try {
+        const res = await ctx.post('/honeypot/setup', {
+          channelName: nameToCreate,
+          action: latest.action,
+          honeypot: latest,
+        });
+        if (res.channels) ctx.data.channels = res.channels;
+        ctx.applySaved(res.settings);
+        ctx.toast(`Created #${res.channel.name}, posted the warning embed, and turned Honeypot trap on.`, 'success');
+      } catch (error) {
+        ctx.toast(error.message, 'error');
+      } finally {
+        ctx.ui.honeypotBusy = false;
+        ctx.refresh();
+      }
+    };
+
+    const configureExistingChannel = async () => {
+      const latest = ctx.get('honeypot');
+      if (!latest.channel) {
+        ctx.toast('Pick a channel first or create a new one.', 'error');
+        return;
+      }
+      ctx.ui.honeypotBusy = true;
+      ctx.refresh();
+      try {
+        const res = await ctx.post('/honeypot/setup', {
+          channel: latest.channel,
+          action: latest.action,
+          honeypot: latest,
+        });
+        if (res.channels) ctx.data.channels = res.channels;
+        ctx.applySaved(res.settings);
+        ctx.toast(`Configured #${res.channel.name}, posted the warning embed, and turned Honeypot trap on.`, 'success');
+      } catch (error) {
+        ctx.toast(error.message, 'error');
+      } finally {
+        ctx.ui.honeypotBusy = false;
+        ctx.refresh();
+      }
+    };
+
+    const purgeId = ctx.label('honeypot.deleteMessageSeconds', 'Purge recent messages');
+    const purgeSelect = h('select', {
+      class: 'select',
+      id: purgeId,
+      onchange: (e) => ctx.set('honeypot.deleteMessageSeconds', Number.parseInt(e.target.value, 10)),
+    }, HONEYPOT_PURGE_OPTIONS.map(([val, label]) => h('option', { value: val }, label)));
+    const knownPurge = HONEYPOT_PURGE_OPTIONS.some(([val]) => val === String(hp.deleteMessageSeconds));
+    if (!knownPurge) purgeSelect.append(h('option', { value: String(hp.deleteMessageSeconds) }, `${hp.deleteMessageSeconds} seconds`));
+    purgeSelect.value = String(hp.deleteMessageSeconds);
+
+    const createBlocked = !ctx.data.botPermissions.manageChannels
+      ? 'The bot needs Manage Channels to create a new channel automatically (you can still pick an existing text channel above).'
+      : null;
+    const isSamePostedChannel = Boolean(hp.channel && hp.channel === savedChannelId && hp.messageId);
+    const postButtonLabel = isSamePostedChannel
+      ? 'Save & update warning embed'
+      : pickedChannelName
+        ? `Use #${pickedChannelName} & post warning`
+        : 'Post warning embed';
+
+    return [
+      moduleOff(ctx, 'honeypot'),
+      group('Setup & trap channel', 'Set up the honeypot directly from the dashboard in one click — create a new decoy channel (like #dont-send-messages) or select an existing channel to post the warning embed and activate protection.',
+        h('div', { class: 'field field-stacked' },
+          savedChannelId && enabled
+            ? alert('info', 'shield-check', `Honeypot trap is active in #${ctx.channel(savedChannelId) ?? 'deleted-channel'}. Anyone who types there will be ${HONEYPOT_ACTION_VERBS[hp.action] ?? 'softbanned'}.`)
+            : alert('warn', 'shield-alert', 'Not set up yet. Click the button below to create #dont-send-messages (or pick an existing channel), post the warning embed, and enable the trap.')),
+        text(ctx, 'honeypot.channelName', 'New trap channel name', 'Used when creating a brand-new decoy channel with one click.', { max: 100, placeholder: 'dont-send-messages', refresh: false }),
+        select(ctx, 'honeypot.channel', 'Or use an existing text channel', 'Pick an existing channel instead of creating a new one.', channelOptions(ctx.data, ['text']), { none: 'Create new channel instead', refresh: true }),
+        h('div', { class: 'field field-stacked' },
+          h('div', { class: 'action-row' },
+            button(busy ? 'Setting up…' : `Create #${cleanNewName} & enable trap`, {
+              kind: hp.channel ? 'secondary' : 'primary',
+              icon: busy ? 'loader-circle' : 'plus',
+              disabled: busy || Boolean(createBlocked),
+              onclick: createChannel,
+            }),
+            hp.channel && button(busy ? 'Posting…' : postButtonLabel, {
+              kind: 'primary',
+              icon: busy ? 'loader-circle' : 'upload',
+              disabled: busy,
+              onclick: configureExistingChannel,
+            })),
+          createBlocked && h('p', { class: 'field-hint' }, createBlocked),
+          !createBlocked && h('p', { class: 'field-hint' }, 'Automatically saves your trap text, DM, and punishment settings before creating the channel and posting the warning embed.'))),
+      group('Punishment', 'Softban bans the account briefly to wipe all of its spam messages across the server, then immediately unbans it so real users can rejoin after securing their account.',
+        segmented(ctx, 'honeypot.action', 'Action on message', null, [
+          ['softban', 'Softban'],
+          ['kick', 'Kick'],
+          ['timeout', 'Timeout'],
+          ['ban', 'Ban'],
+        ], { refresh: true }),
+        (hp.action === 'softban' || hp.action === 'ban') && field({
+          id: purgeId,
+          label: 'Purge recent messages',
+          hint: 'Deletes the account\'s spam messages across every channel in the server.',
+          control: purgeSelect,
+        }),
+        hp.action === 'timeout' && count(ctx, 'honeypot.timeoutMinutes', 'Timeout length', null, { min: 1, max: 40_320, unit: 'minutes' })),
+      group('Recovery DM', 'Sent right before the member is removed so anyone whose account was hacked knows to reset their password and how to come back.',
+        toggle(ctx, 'honeypot.sendDm', 'DM trapped members', 'Sends a private message explaining what happened before kicking/softbanning them.', { refresh: true }),
+        hp.sendDm && canRejoin && toggle(ctx, 'honeypot.includeInvite', 'Include a rejoin server invite', 'Creates a single-use 24h invite automatically (or uses your custom invite link below).', { refresh: true }),
+        hp.sendDm && canRejoin && hp.includeInvite && !hp.inviteUrl && ctx.data.botPermissions.createInvite === false && h('div', { class: 'field field-stacked' },
+          alert('warn', 'triangle-alert', 'The bot is missing the Create Instant Invite permission, so it cannot auto-generate recovery invites. Grant that permission or paste a custom invite link below.')),
+        hp.sendDm && canRejoin && hp.includeInvite && text(ctx, 'honeypot.inviteUrl', 'Custom invite link (optional)', 'Leave empty to automatically create a single-use invite from your server.', { type: 'url', max: 200, placeholder: 'https://discord.gg/…' }),
+        hp.sendDm && text(ctx, 'honeypot.dmTitle', 'DM title', null, { max: 256, tokens: ['user.name', 'server', 'channel', 'action'] }),
+        hp.sendDm && text(ctx, 'honeypot.dmMessage', 'DM message', 'Tell the member to change their password, enable 2FA, and check Authorized Apps.', { multiline: true, rows: 5, max: 2000, tokens: ['user', 'user.name', 'server', 'channel', 'action', 'invite'] })),
+      group('Channel warning embed', 'The warning message posted inside the trap channel so real humans do not type there.',
+        text(ctx, 'honeypot.embedTitle', 'Warning title', null, { max: 256 }),
+        text(ctx, 'honeypot.embedDescription', 'Warning description', 'Edit the warning text, then click "Save & update warning embed" above to refresh it in Discord.', { multiline: true, rows: 4, max: 2000 })),
+      group('Exceptions & logging', 'Control who is skipped and where catches are logged.',
+        toggle(ctx, 'honeypot.ignoreStaff', 'Ignore server staff', 'Skips members with Administrator, Manage Server, or Manage Messages. Turn off to also catch hacked staff accounts (role hierarchy still applies).'),
+        multi(ctx, 'honeypot.exemptRoles', 'Exempt roles', 'Members with any of these roles will never trigger the trap.', roleOptions(ctx.data)),
+        select(ctx, 'honeypot.logChannel', 'Log channel override', 'Leave empty to use your Moderation log channel from Logging.', channelOptions(ctx.data), { none: 'Use Moderation log channel' })),
+    ];
+  },
+  preview(ctx) {
+    const hp = ctx.get('honeypot');
+    const trapName = ctx.channel(hp.channel) ?? (hp.channelName || 'dont-send-messages');
+    const actionVerb = HONEYPOT_ACTION_VERBS[hp.action] ?? 'softbanned';
+    const canRejoin = hp.action === 'softban' || hp.action === 'kick';
+    const sampleInvite = hp.includeInvite && canRejoin ? (hp.inviteUrl || 'https://discord.gg/recover-invite') : '';
+    const dmVars = { ...ctx.vars, channel: trapName, action: actionVerb, invite: sampleInvite };
+    const dmTitle = fill(hp.dmTitle || 'You were {action} from {server}', dmVars);
+    const dmText = fill(hp.dmMessage || '', dmVars).replace(/\n{3,}/g, '\n\n').trim();
+    const dmFields = [];
+    if (sampleInvite && !(hp.dmMessage || '').includes('{invite}')) {
+      dmFields.push({ name: 'Rejoin after securing your account', value: `Once you have reset your password and enabled 2FA, you can rejoin here:\n${sampleInvite}` });
+    }
+    if (hp.action === 'timeout') {
+      dmFields.push({ name: 'Timeout length', value: duration((hp.timeoutMinutes || 60) * 60_000), inline: true });
+    }
+    const logChannelId = hp.logChannel || ctx.get('logging.modChannel') || ctx.get('logging.channel');
+    const items = [
+      bot(ctx, {
+        where: hp.channel ? where(ctx, hp.channel) : { text: `#${trapName} (not created yet)` },
+        embeds: [{
+          color: ctx.color('error'),
+          title: `${ctx.e('warning')} ${hp.embedTitle || 'DO NOT SEND MESSAGES HERE'}`,
+          text: hp.embedDescription || 'Anyone who sends a message here will be automatically removed.',
+        }],
+      }),
+      hp.sendDm && bot(ctx, {
+        where: { icon: 'message-square', text: 'Direct message to trapped member' },
+        content: sampleInvite || null,
+        embeds: [{
+          color: ctx.color('error'),
+          title: `${ctx.e('warning')} ${dmTitle}`,
+          text: dmText,
+          fields: dmFields,
+        }],
+      }),
+      bot(ctx, {
+        where: where(ctx, logChannelId, 'No log channel. Pick one here or on Logging.'),
+        embeds: [{
+          color: ctx.color('error'),
+          title: `${ctx.e('automod')} Honeypot trap triggered`,
+          fields: [
+            { name: 'User', value: '@compromised_user (compromised_user)', inline: true },
+            { name: 'Action', value: `${ACTIONS[hp.action]?.[0] ?? 'Softban'} (Case #43)`, inline: true },
+            { name: 'Channel', value: `#${trapName}`, inline: true },
+            { name: 'DM Sent', value: hp.sendDm ? (sampleInvite ? 'Yes (with rejoin invite)' : 'Yes') : 'Off', inline: true },
+            { name: 'Message Sent', value: 'CLAIM FREE GIFT NOW!! Attachments: promo.png' },
+          ],
+          footer: 'User ID 400000000000000043',
+        }],
+      }),
+    ];
+    return items.filter(Boolean);
+  },
+  extra: (ctx) => loader(ctx, 'Recent honeypot catches', 'Compromised or spam accounts caught by the trap channel.', async () => {
+    const all = await ctx.fetch('/cases');
+    const trapped = all.filter((c) => c.action === 'softban' || String(c.reason ?? '').startsWith('Honeypot trap'));
+    if (!trapped.length) return h('p', { class: 'empty' }, 'No accounts have triggered the honeypot trap yet.');
+    return casesTable(trapped);
+  }),
+};
+
 const logging = {
   key: 'logging', module: 'logging', label: 'Logging', icon: 'scroll-text', group: 'Safety',
   intro: 'Keeps a record of what happens in the server. Only admins should be able to see the log channels.',
@@ -481,7 +727,7 @@ const welcome = {
         subtitle: w.cardSubtitle,
         color: ctx.color('primary'),
       });
-      const nextUrl = `/api/guilds/${ctx.data.guild.id}/cards/welcome.png?${qs}`;
+      const nextUrl = ctx.asset(`/api/guilds/${ctx.data.guild.id}/cards/welcome.png?${qs}`);
       if (!ctx.ui.welcomeCardUrl) ctx.ui.welcomeCardUrl = nextUrl;
       else if (ctx.ui.welcomeCardPending !== nextUrl) {
         ctx.ui.welcomeCardPending = nextUrl;
@@ -561,7 +807,7 @@ const leveling = {
       );
     }
     if (l.rankCard) {
-      const rankUrl = `/api/guilds/${ctx.data.guild.id}/cards/rank.png?color=${encodeURIComponent(ctx.color('primary'))}`;
+      const rankUrl = ctx.asset(`/api/guilds/${ctx.data.guild.id}/cards/rank.png?color=${encodeURIComponent(ctx.color('primary'))}`);
       items.push(bot(ctx, {
         attachments: [{ url: rankUrl, alt: 'Rank card preview' }],
         footnote: 'Reply to /rank',
@@ -574,7 +820,7 @@ const leveling = {
 
 const rolemenus = {
   key: 'rolemenus', module: 'rolemenus', label: 'Role menus', icon: 'mouse-pointer-click', group: 'Community',
-  intro: 'Messages with buttons or a dropdown. Picking a role gives it, picking it again takes it away. Members get a private reply.',
+  intro: 'Messages with buttons, a dropdown, or reaction roles. Picking or reacting gives the role; picking again or unreacting removes it.',
   form(ctx) {
     const menus = ctx.get('rolemenus.menus');
     const roles = roleOptions(ctx.data, { assignable: true });
@@ -593,9 +839,9 @@ const rolemenus = {
       e.currentTarget.disabled = true;
       try {
         const res = await ctx.post('/rolemenus/colors', {});
+        if (res.roles) ctx.data.roles = res.roles;
         ctx.applySaved(res.settings);
         ctx.toast('Created 10 color roles and a color menu. Pick a channel and post it.', 'success');
-        location.reload(); // the new roles need a fresh role list
       } catch (error) {
         ctx.toast(error.message, 'error');
         ctx.refresh();
@@ -604,42 +850,63 @@ const rolemenus = {
     return [moduleOff(ctx, 'rolemenus'),
       ...menus.map((menu, i) => {
         const base = `rolemenus.menus.${i}`;
-        const blocked = ctx.dirty() ? 'Save your changes first.' : !menu.channel ? 'Pick a channel first.' : !menu.roles.some((r) => r.role) ? 'Add a role first.' : null;
+        const isReactions = menu.style === 'reactions';
+        const maxItems = isReactions ? 20 : 25;
+        const itemKind = menu.style === 'dropdown' ? 'Option' : isReactions ? 'Reaction' : 'Button';
+        const addLabel = menu.style === 'dropdown' ? 'Add an option' : isReactions ? 'Add a reaction role' : 'Add a button';
+        const missingReactionEmoji = isReactions && menu.roles.some((r) => r.role && !String(r.emoji || '').trim());
+        const blocked = ctx.dirty()
+          ? 'Save your changes first.'
+          : !menu.channel
+            ? 'Pick a channel first.'
+            : !menu.roles.some((r) => r.role)
+              ? 'Add a role first.'
+              : missingReactionEmoji
+                ? 'Pick an emoji for every reaction role before posting.'
+                : null;
         return group(menu.title || `Menu ${i + 1}`, menu.messageId ? 'Posted. Publishing again updates the same message.' : 'Not posted yet.',
           select(ctx, `${base}.channel`, 'Channel', null, channelOptions(ctx.data)),
           text(ctx, `${base}.title`, 'Title', null, { max: 256, required: true }),
           text(ctx, `${base}.description`, 'Description', null, { multiline: true, rows: 2, max: 2000 }),
-          segmented(ctx, `${base}.style`, 'Shown as', null, [['buttons', 'Buttons'], ['dropdown', 'Dropdown']], { refresh: true }),
+          segmented(ctx, `${base}.style`, 'Shown as', isReactions ? 'Members react with an emoji on the message to get or remove the role. The bot auto-reacts when published.' : null,
+            [['buttons', 'Buttons'], ['dropdown', 'Dropdown'], ['reactions', 'Reactions']], { refresh: true }),
           toggle(ctx, `${base}.single`, 'One role at a time', 'Picking a role takes the menu\'s other roles away. Good for name colors.', { refresh: true }),
           select(ctx, `${base}.requiredRole`, 'Who can use it', 'For example your server booster role, to make colors a booster perk.', roleOptions(ctx.data), { none: 'Everyone' }),
           menu.roles.map((r, j) => h('div', { class: 'item item-role' },
-            select(ctx, `${base}.roles.${j}.role`, `${menu.style === 'dropdown' ? 'Option' : 'Button'} ${j + 1} role`, null, roles, { none: 'Pick a role', compact: true, refresh: true }),
+            select(ctx, `${base}.roles.${j}.role`, `${itemKind} ${j + 1} role`, null, roles, { none: 'Pick a role', compact: true, refresh: true }),
             text(ctx, `${base}.roles.${j}.label`, 'Label', null, { max: 80, placeholder: ctx.role(r.role) ?? 'Role name', compact: true }),
             emojiButton(ctx, `${base}.roles.${j}.emoji`),
-            button(null, { kind: 'ghost', icon: 'trash-2', aria: `Remove button ${j + 1}`, onclick: () => ctx.set(`${base}.roles`, menu.roles.filter((_, k) => k !== j), { refresh: true }) }))),
+            button(null, { kind: 'ghost', icon: 'trash-2', aria: `Remove ${itemKind.toLowerCase()} ${j + 1}`, onclick: () => ctx.set(`${base}.roles`, menu.roles.filter((_, k) => k !== j), { refresh: true }) }))),
           h('div', { class: 'field field-stacked' }, h('div', { class: 'action-row' },
-            button(menu.style === 'dropdown' ? 'Add an option' : 'Add a button', { icon: 'plus', disabled: menu.roles.length >= 25, onclick: () => ctx.set(`${base}.roles`, [...menu.roles, { role: null, label: '', emoji: '' }], { refresh: true, focus: fid(`${base}.roles.${menu.roles.length}.role`) }) }),
+            button(addLabel, { icon: 'plus', disabled: menu.roles.length >= maxItems, onclick: () => ctx.set(`${base}.roles`, [...menu.roles, { role: null, label: '', emoji: '' }], { refresh: true, focus: fid(`${base}.roles.${menu.roles.length}.role`) }) }),
             button(menu.messageId ? 'Update the message' : 'Post the menu', { kind: 'primary', icon: 'upload', disabled: Boolean(blocked), onclick: (e) => publish(i, e) }),
             button('Delete menu', { kind: 'ghost', icon: 'trash-2', onclick: () => ctx.set('rolemenus.menus', menus.filter((_, k) => k !== i), { refresh: true }) }),
             blocked && h('p', { class: 'field-hint' }, blocked))));
       }),
-      h('div', { class: 'action-row' }, button('New role menu', { icon: 'plus', disabled: menus.length >= 20, onclick: () => ctx.set('rolemenus.menus', [...menus, { channel: null, title: 'Pick your roles', description: 'Click a button to add or remove a role.', messageId: null, style: 'buttons', single: false, requiredRole: null, roles: [] }], { refresh: true }) }),
+      h('div', { class: 'action-row' }, button('New role menu', { icon: 'plus', disabled: menus.length >= 20, onclick: () => ctx.set('rolemenus.menus', [...menus, { channel: null, title: 'Pick your roles', description: 'React or click to add or remove a role.', messageId: null, style: 'buttons', single: false, requiredRole: null, roles: [] }], { refresh: true }) }),
         button('Add a color menu', { icon: 'palette', disabled: menus.length >= 20 || ctx.dirty(), onclick: (e) => addColors(e) }),
-        ctx.dirty() ? h('p', { class: 'field-hint' }, 'Save your changes before adding a color menu.') : menus.length === 0 && h('p', { class: 'field-hint' }, 'No role menus yet. A color menu creates 10 color roles and a dropdown to pick one.')),
+        ctx.dirty() ? h('p', { class: 'field-hint' }, 'Save your changes before adding a color menu.') : menus.length === 0 && h('p', { class: 'field-hint' }, 'No role menus yet. Create buttons, a dropdown, or reaction roles — or add a color menu.')),
     ];
   },
   preview(ctx) {
     const menus = ctx.get('rolemenus.menus');
     if (!menus.length) return dcEmpty('mouse-pointer-click', 'Create a menu to see it here.');
     return menus.slice(0, 3).map((menu) => {
-      const picks = menu.roles.filter((r) => r.role).map((r) => ({ label: r.label || ctx.role(r.role) || 'Role', emoji: r.emoji }));
+      const picks = menu.roles.filter((r) => r.role).map((r) => ({ roleId: r.role, label: r.label || ctx.role(r.role) || 'Role', emoji: r.emoji }));
       const dropdown = menu.style === 'dropdown';
+      const reactions = menu.style === 'reactions';
+      let embedText = menu.description || '';
+      if (reactions && picks.length) {
+        const legend = picks.map((p) => `${p.emoji || '✨'} — **${p.label}** (<@&${p.roleId}>)`).join('\n');
+        embedText = embedText ? `${embedText}\n\n${legend}` : legend;
+      }
       return bot(ctx, {
         where: where(ctx, menu.channel, 'No channel picked'),
-        embeds: [{ color: ctx.color('primary'), title: menu.title, text: menu.description }],
-        buttons: dropdown ? [] : picks,
+        embeds: [{ color: ctx.color('primary'), title: menu.title, text: embedText }],
+        buttons: dropdown || reactions ? [] : picks,
         select: dropdown ? { placeholder: menu.single ? 'Pick one…' : 'Pick roles…', options: picks } : null,
-        footnote: [menu.single && 'One at a time', menu.requiredRole && `Only for @${ctx.role(menu.requiredRole) ?? 'deleted-role'}`].filter(Boolean).join(' · ') || null,
+        reactions: reactions ? picks.filter((p) => p.emoji).map((p) => ({ emoji: p.emoji, count: 1 })) : [],
+        footnote: [reactions && 'Bot auto-reacts on publish', menu.single && 'One at a time', menu.requiredRole && `Only for @${ctx.role(menu.requiredRole) ?? 'deleted-role'}`].filter(Boolean).join(' · ') || null,
       });
     });
   },
@@ -748,7 +1015,7 @@ const tempvoice = {
 export const SECTIONS = [
   overview, insightsPage, serverDoctorPage, appearance, modules, moduleStudioPage, auditPage, staffPage, granularPermsPage,
   customizationStudioPage, layoutBuilderPage, responseEditorPage,
-  moderation, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, logging,
+  moderation, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, honeypot, logging,
   membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage,
   embedsStudioPage, commandBuilderPage, automationToolsPage, monitoringPage, statusPagesPage, schedulesPage, minecraftPage, music, ticketsPage, tempvoice, statsPage,
   permissionsPage, workflowsPage, importPage,
@@ -757,9 +1024,6 @@ export const SECTION_KEYS = new Set(SECTIONS.map((s) => s.key));
 export { CONTROL_CENTER_PAGE };
 
 // ---- Bot-wide settings (owners) -------------------------------------------------------------
-
-const PRESENCE = { online: ['Online', '#23a55a'], idle: ['Idle', '#f0b232'], dnd: ['Do not disturb', '#f23f43'], invisible: ['Invisible', '#80848e'] };
-const ACTIVITY = { Playing: 'Playing ', Listening: 'Listening to ', Watching: 'Watching ', Competing: 'Competing in ', Custom: '' };
 
 function installGroup(ctx) {
   const chosen = (ctx.ui.installGroups ??= new Set(Object.values(ctx.me.slots).map((s) => s.group)));
@@ -849,7 +1113,7 @@ function waitForReconnect(ctx, label) {
       return;
     }
     try {
-      const res = await fetch('/api/me', { headers: { Accept: 'application/json' } });
+      const res = await fetch(withApiBase('/api/me'), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
       if (res.ok) {
         location.reload();
         return;
@@ -883,6 +1147,100 @@ function quietHourField(ctx) {
       h('label', { class: 'field-label', for: id }, 'Auto-apply window (UTC)'),
       h('p', { class: 'field-hint', id: `${id}-hint` }, 'Limit scheduled auto-updates to one UTC hour. Manual updates and push webhooks run right away.')),
     h('div', { class: 'field-control' }, control));
+}
+
+function updateRecipientsField(ctx) {
+  const path = 'updater.notifyUsers';
+  const id = ctx.label(path, 'Update notification recipients');
+  const values = ctx.get(path) ?? [];
+  const candidates = ctx.botData.notifyCandidates ?? [];
+  const byId = new Map(candidates.map((c) => [c.id, c]));
+
+  const owners = candidates.filter((c) => c.isOwner && !values.includes(c.id));
+  const admins = candidates.filter((c) => !c.isOwner && c.isAdmin && !values.includes(c.id));
+  const others = candidates.filter((c) => !c.isOwner && !c.isAdmin && !values.includes(c.id));
+
+  const formatUser = (c) => (c.name !== c.username ? `${c.name} (@${c.username})` : `@${c.username}`);
+  const groupedOptions = [
+    owners.length && { group: 'Bot owners', options: owners.map((c) => ({ value: c.id, label: `${formatUser(c)} · Owner` })) },
+    admins.length && { group: 'Server admins', options: admins.map((c) => ({ value: c.id, label: formatUser(c) })) },
+    others.length && { group: 'Members', options: others.map((c) => ({ value: c.id, label: formatUser(c) })) },
+  ].filter(Boolean);
+
+  const chips = values.length > 0 && h('ul', { class: 'chips', 'aria-label': 'Update notification recipients' }, values.map((uid) => {
+    const info = byId.get(uid);
+    const label = info ? `${formatUser(info)}${info.isOwner ? ' · Owner' : ''}` : `User ID ${uid}`;
+    return h('li', { class: 'chip' },
+      h('span', null, label),
+      h('button', {
+        type: 'button',
+        class: 'chip-x',
+        'aria-label': `Remove ${label}`,
+        onclick: () => ctx.set(path, values.filter((x) => x !== uid), { refresh: true, focus: id }),
+      }, icon('x', 'icon icon-xs')));
+  }));
+
+  const full = values.length >= 25;
+  const picker = h('select', {
+    class: 'select',
+    id,
+    disabled: full,
+    'aria-describedby': `${id}-hint`,
+    onchange: (e) => {
+      if (e.target.value && !values.includes(e.target.value)) {
+        ctx.set(path, [...values, e.target.value], { refresh: true, focus: id });
+      }
+    },
+  },
+  h('option', { value: '' }, full ? 'Limit of 25 recipients reached' : 'Pick a person to notify…'),
+  groupedOptions.map((g) => h('optgroup', { label: g.group }, g.options.map((o) => h('option', { value: o.value }, o.label)))));
+
+  const manualInput = h('input', {
+    type: 'text',
+    class: 'input mono',
+    placeholder: 'Or paste a Discord User ID (17-20 digits)',
+    maxlength: 20,
+    disabled: full,
+    value: ctx.ui.notifyManualId ?? '',
+    'aria-label': 'Add recipient by Discord User ID',
+    oninput: (e) => { ctx.ui.notifyManualId = e.target.value; },
+    onkeydown: (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addManual();
+      }
+    },
+  });
+
+  const addManual = () => {
+    const raw = (ctx.ui.notifyManualId ?? '').trim();
+    if (!/^\d{17,20}$/.test(raw)) {
+      ctx.toast('Paste a valid Discord User ID (17 to 20 digits).', 'error');
+      return;
+    }
+    if (values.includes(raw)) {
+      ctx.toast('That user is already in the update notification list.', 'info');
+      return;
+    }
+    ctx.ui.notifyManualId = '';
+    ctx.set(path, [...values, raw], { refresh: true, focus: id });
+  };
+
+  return field({
+    id,
+    label: 'Who receives update notifications',
+    hint: values.length
+      ? 'Only the selected people above will receive update DMs.'
+      : 'Leave empty to notify all bot owners automatically. Pick specific people (or paste a Discord User ID) to control exactly who gets notified.',
+    stacked: true,
+    control: [
+      chips,
+      picker,
+      h('div', { class: 'notify-add-row' },
+        manualInput,
+        button('Add ID', { kind: 'secondary', small: true, icon: 'plus', disabled: full, onclick: addManual })),
+    ],
+  });
 }
 
 function updatesGroup(ctx) {
@@ -1015,7 +1373,34 @@ function updatesGroup(ctx) {
       h('input', { class: 'input mono', type: 'text', value: ctx.botData.webhookUrl, readonly: true, 'aria-label': 'GitHub webhook URL' }),
       button('Copy URL', { kind: 'secondary', icon: 'copy', onclick: copyWebhook })));
 
-  return group('Updates', 'Automatically back up melon.db, pull updates from GitHub, install changed packages, and restart with automatic rollback if startup fails.',
+  const sendTestNotify = async () => {
+    if (ctx.dirty()) {
+      ctx.toast('Save your changes first before sending a test update notification.', 'error');
+      return;
+    }
+    ctx.ui.updateBusy = true;
+    ctx.refresh();
+    try {
+      const res = await ctx.post('/bot/update/test-notify', {});
+      const r = res.result ?? {};
+      const parts = [];
+      if (r.sent > 0) parts.push(`DM sent to ${plural(r.sent, 'recipient')}`);
+      if (r.channelSent) parts.push('posted to channel');
+      if (r.failed > 0) parts.push(`${r.failed} could not be reached`);
+      ctx.toast(`Test update notification sent (${parts.join(' · ') || 'delivered'}).`, 'success');
+    } catch (error) {
+      ctx.toast(error.message, 'error');
+    } finally {
+      ctx.ui.updateBusy = false;
+      ctx.refresh();
+    }
+  };
+
+  const dmOn = ctx.get('updater.dmOwners');
+  const notifyChannelId = ctx.get('updater.notifyChannel');
+  const notifyChannels = ctx.botData.notifyChannels ?? [];
+
+  return group('Updates', 'Automatically back up the database, pull updates from GitHub, install changed packages, and restart with automatic rollback if startup fails.',
     summary,
     select(ctx, 'updater.mode', 'Update mode', 'Notify shows a banner and lets you click Update. Auto-apply installs updates automatically.', [
       { value: 'off', label: 'Off' },
@@ -1030,7 +1415,18 @@ function updatesGroup(ctx) {
     count(ctx, 'updater.intervalMinutes', 'Check interval', `0 uses the default (${cfg.defaults.intervalMinutes} min).`, { min: 0, max: 1440, unit: 'min' }),
     quietHourField(ctx),
     toggle(ctx, 'updater.deferDuringMusic', 'Wait for active music to finish', 'Delays auto-restarts while a server has an active music queue.'),
-    toggle(ctx, 'updater.dmOwners', 'DM bot owners when an update is ready', 'Sends one DM per new version to every bot owner.'),
+    toggle(ctx, 'updater.dmOwners', 'Send update notification DMs', 'DMs the selected recipients (or all bot owners if none picked) when a new update is ready or installed.', { refresh: true }),
+    dmOn && updateRecipientsField(ctx),
+    select(ctx, 'updater.notifyChannel', 'Also post update notifications in a channel (optional)', 'Optionally post update alerts to a Discord text channel in addition to DMs.', notifyChannels, { none: 'DM only (no channel)', refresh: true }),
+    (dmOn || notifyChannelId) && h('div', { class: 'field field-stacked' },
+      h('div', { class: 'action-row' },
+        button('Send test notification', {
+          kind: 'secondary',
+          icon: 'bell',
+          disabled: busy || ctx.dirty(),
+          onclick: sendTestNotify,
+        }),
+        h('p', { class: 'field-hint' }, ctx.dirty() ? 'Save your changes first to test the new recipients.' : 'Sends a test update message to the recipients and/or channel selected above.'))),
     webhookRow);
 }
 

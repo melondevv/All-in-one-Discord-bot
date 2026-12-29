@@ -1,7 +1,7 @@
 // Uptime monitoring ("Monitoring") and public status pages ("Status Pages") dashboard pages.
 // Strict CSP: plain ES module, DOM built with h() and document.createElementNS, styles set through
 // CSSOM only (style: { ... } objects), no inline style attributes and no third-party hosts.
-import { ago, alert, button, channelOptions, duration, field, h, icon, number } from '/ui.js';
+import { ago, alert, button, channelOptions, duration, embedRoot, field, h, icon, number } from '/ui.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1515,7 +1515,7 @@ function openDialog(title, content, extraActions = []) {
   h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap', padding: '12px 20px', borderTop: '1px solid var(--line)' } },
     ...extraActions,
     button('Close', { kind: 'secondary', onclick: close })));
-  document.body.append(dialog);
+  embedRoot().append(dialog);
   dialog.showModal();
   return dialog;
 }

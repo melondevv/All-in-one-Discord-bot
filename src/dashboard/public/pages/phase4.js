@@ -53,7 +53,8 @@ async function guildRequest(ctx, path, { method = 'GET', body } = {}) {
   if (method === 'DELETE' && typeof ctx.del === 'function') return ctx.del(path);
   if (method === 'DELETE' && typeof ctx.delete === 'function') return ctx.delete(path);
 
-  const res = await fetch(`/api/guilds/${ctx.data.guild.id}${path}`, {
+  const apiBase = (window.__JCRIMZY_EMBED__?.apiBase || window.__JCRIMZY_BASE__ || '').replace(/\/+$/, '');
+  const res = await fetch(`${apiBase}/api/guilds/${ctx.data.guild.id}${path}`, {
     method,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),

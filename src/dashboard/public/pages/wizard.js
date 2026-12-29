@@ -53,6 +53,17 @@ const STEPS = [
       ctx.set('tickets.panels', next, { refresh: true, focus: 'setup-tickets' });
     },
   },
+  {
+    key: 'honeypot',
+    module: 'honeypot',
+    title: 'Set up honeypot trap',
+    icon: 'shield-alert',
+    channelName: 'dont-send-messages',
+    hint: 'A decoy channel that traps hacked accounts, DMs a password-reset warning with a rejoin invite, and softbans them.',
+    doneText: 'Compromised accounts that type in this channel are automatically trapped.',
+    toggleHint: 'Traps hacked/spam accounts in a decoy channel and purges their spam.',
+    path: 'honeypot.channel',
+  },
 ];
 
 const currentChannel = (ctx, step) => step.current?.(ctx) ?? (step.path ? ctx.get(step.path) : null);
@@ -104,6 +115,15 @@ async function create(ctx, step, event) {
   const name = (input?.value.trim() || step.channelName).slice(0, 100);
   target.disabled = true;
   try {
+    if (step.key === 'honeypot') {
+      const res = await ctx.post('/honeypot/setup', { channelName: name, honeypot: ctx.get('honeypot') });
+      ctx.data.channels = res.channels;
+      ctx.ui[`new-${step.key}`] = false;
+      delete ctx.ui[`name-${step.key}`];
+      ctx.applySaved(res.settings);
+      ctx.toast(`Created #${res.channel.name}, posted the warning embed, and turned Honeypot trap on.`, 'success');
+      return;
+    }
     const res = await ctx.post('/channels', { name });
     ctx.data.channels = res.channels;
     ctx.ui[`new-${step.key}`] = false;

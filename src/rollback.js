@@ -87,15 +87,35 @@ export function installDependencies(cwd = ROOT) {
   return { ok: true, error: null };
 }
 
-// Copies every non-preserved entry from `fromDir` into `toDir`.
+// Copies every non-preserved entry from `fromDir` into `toDir`, merging directories file-by-file
+// so custom local files inside subdirectories (like src/) survive tarball updates.
+function mergeCopyEntry(src, dst) {
+  const entries = readdirSync(src, { withFileTypes: true });
+  mkdirSync(dst, { recursive: true });
+  for (const entry of entries) {
+    const childSrc = join(src, entry.name);
+    const childDst = join(dst, entry.name);
+    if (entry.isDirectory()) {
+      mergeCopyEntry(childSrc, childDst);
+    } else if (entry.isFile()) {
+      mkdirSync(dirname(childDst), { recursive: true });
+      copyFileSync(childSrc, childDst);
+    }
+  }
+}
+
 export function copyCodeTree(fromDir, toDir, { skipConfig = false } = {}) {
-  for (const entry of readdirSync(fromDir)) {
-    if (PRESERVE_ENTRIES.has(entry)) continue;
-    if (skipConfig && entry === 'config.js' && existsSync(join(toDir, 'config.js'))) continue;
-    const src = join(fromDir, entry);
-    const dst = join(toDir, entry);
-    rmSync(dst, { recursive: true, force: true });
-    cpSync(src, dst, { recursive: true });
+  for (const entry of readdirSync(fromDir, { withFileTypes: true })) {
+    if (PRESERVE_ENTRIES.has(entry.name)) continue;
+    if (skipConfig && entry.name === 'config.js' && existsSync(join(toDir, 'config.js'))) continue;
+    const src = join(fromDir, entry.name);
+    const dst = join(toDir, entry.name);
+    if (entry.isDirectory()) {
+      mergeCopyEntry(src, dst);
+    } else {
+      rmSync(dst, { recursive: true, force: true });
+      cpSync(src, dst, { recursive: true });
+    }
   }
 }
 
@@ -132,7 +152,7 @@ export function rollbackPendingUpdate(pending, { rootDir = ROOT, dataDir, reason
 
   if (pending.dbBackup && existsSync(pending.dbBackup)) {
     try {
-      const targetDb = join(resolvedDataDir, 'melon.db');
+      const targetDb = pending.dbPath || join(resolvedDataDir, 'melon.db');
       rmSync(`${targetDb}-wal`, { force: true });
       rmSync(`${targetDb}-shm`, { force: true });
       copyFileSync(pending.dbBackup, targetDb);

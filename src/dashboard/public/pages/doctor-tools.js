@@ -2,7 +2,7 @@
 // Strict CSP: plain ES module, DOM built with h() from /ui.js, dynamic styles through CSSOM only.
 // Endpoint paths are relative: ctx.fetch() adds /guilds/<id> in front, so '/v15/doctor' becomes
 // /guilds/<id>/v15/doctor.
-import { alert, button, channelOptions, field, h, icon, number } from '/ui.js';
+import { alert, button, channelOptions, embedRoot, field, h, icon, number } from '/ui.js';
 
 // ---- Shared helpers -------------------------------------------------------------------------
 
@@ -766,7 +766,7 @@ export function initCommandPalette({ getPages, navigate, getGuildId }) {
       onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } },
     }, card);
 
-    document.body.append(overlay);
+    embedRoot().append(overlay);
     document.body.style.setProperty('overflow', 'hidden');
     renderResults();
     inputNode.focus();

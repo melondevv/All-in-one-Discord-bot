@@ -511,7 +511,7 @@ export async function storeVaultMediaFromUrl(guildId, url, meta = {}) {
 
 // ---- Read --------------------------------------------------------------------------------------
 
-export function listVaultMedia(guildId, { limit = 50, offset = 0, mime = '' } = {}) {
+export function listVaultMedia(guildId, { caseId = null, limit = 50, offset = 0, mime = '' } = {}) {
   const guild = requireGuildId(guildId);
   ensureSchema();
 

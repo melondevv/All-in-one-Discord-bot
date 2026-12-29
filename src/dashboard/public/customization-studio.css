@@ -2265,3 +2265,75 @@ button.v15-chip:hover {
     border: 1px solid CanvasText;
   }
 }
+
+/* ---- Compatibility aliases ------------------------------------------------------------------ */
+
+/* ui.js names the default button kind "secondary"; app.css leaves that look on the base .btn. */
+.btn-secondary {
+  background: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--bone);
+}
+
+.btn-secondary:hover {
+  background: #1e2a1c;
+  color: var(--bone);
+}
+
+/* Platform pages that call the shared metric grid and log viewer by their plain names. */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+
+.metric-card {
+  padding: 12px 14px;
+  background: var(--panel);
+}
+
+.metric-label {
+  margin: 0 0 2px;
+  color: var(--stone-dim);
+  font: 500 10.5px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.metric-value {
+  margin: 0;
+  color: var(--bone);
+  font: 500 20px/1.25 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 420px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--void);
+  color: var(--bone);
+  font: 12px/1.6 var(--mono);
+}
+
+.log-viewer-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.log-viewer-line.is-error {
+  color: var(--flesh-lite);
+}
+
+.log-viewer-line.is-warn {
+  color: var(--gold);
+}

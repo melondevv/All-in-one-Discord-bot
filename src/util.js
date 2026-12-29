@@ -4,7 +4,7 @@ import { PermissionFlagsBits as P, PermissionsBitField } from 'discord.js';
 // Permissions requested in the invite link: what every feature needs, without Administrator.
 export const INVITE_PERMISSIONS = new PermissionsBitField([
   P.ViewChannel, P.SendMessages, P.SendMessagesInThreads, P.CreatePublicThreads, P.EmbedLinks, P.AttachFiles,
-  P.ReadMessageHistory, P.AddReactions, P.UseExternalEmojis, P.ManageMessages, P.ManageChannels, P.ManageRoles,
+  P.ReadMessageHistory, P.AddReactions, P.UseExternalEmojis, P.CreateInstantInvite, P.ManageMessages, P.ManageChannels, P.ManageRoles,
   P.ManageGuild, P.ManageGuildExpressions, P.ManageWebhooks, P.KickMembers, P.BanMembers, P.ModerateMembers, P.ViewAuditLog, P.Connect, P.Speak,
   P.MoveMembers,
 ]).bitfield;

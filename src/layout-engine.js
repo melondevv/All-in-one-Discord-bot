@@ -126,6 +126,7 @@ export const NAV_PAGES = Object.freeze([
   { key: 'bot', label: 'Bot settings', icon: 'bot', group: 'server' },
   { key: 'moderation', label: 'Moderation', icon: 'gavel', group: 'safety' },
   { key: 'automod', label: 'Automod', icon: 'shield-alert', group: 'safety' },
+  { key: 'honeypot', label: 'Honeypot trap', icon: 'shield-alert', group: 'safety' },
   { key: 'logging', label: 'Logging', icon: 'scroll-text', group: 'safety' },
   { key: 'welcome', label: 'Welcome', icon: 'hand', group: 'community' },
   { key: 'invites', label: 'Invite tracker', icon: 'user-plus', group: 'community' },

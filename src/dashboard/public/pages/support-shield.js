@@ -1,153 +1,163 @@
-// Unified Support Inbox and Melon Shield dashboard pages for the v1.5 platform API.
-// Strict CSP: plain ES module, DOM built with h() from /ui.js, no HTML injection or inline styles.
-import { ago, alert, button, channelOptions, clone, field, group, h, icon, number, roleOptions } from '/ui.js';
+// Unified Support Inbox (tickets, modmail, reports, appeals) and Melon Shield (raid shield, anti-nuke,
+// structure snapshots, role persistence and lockdowns).
+//
+// Strict CSP: a plain ES module, every node built with h() from /ui.js, every style set through CSSOM
+// (the `style` object on h(), never a style attribute) and no inline script anywhere.
+//
+// Endpoint paths are relative: ctx.fetch() and ctx.patch() add /guilds/<id> in front, so
+// '/v15/inbox' calls /api/guilds/<id>/v15/inbox. Shapes are documented on the handler in
+// src/dashboard/v15-routes.js.
+import { ago, alert, button, channelOptions, h, icon, number } from '/ui.js';
 
-// ---- Shared helpers -------------------------------------------------------------------------
+// ---- Shared helpers ---------------------------------------------------------------------------
 
-let seq = 0;
-const uid = (part) => `sm-${part}-${++seq}`;
-const rows = (value) => (Array.isArray(value) ? value : []);
-const when = (ms) => (ms ? ago(ms) : '—');
-const textOr = (value, fallback = '—') => (value === null || value === undefined || value === '' ? fallback : String(value));
-const badge = (label, tone = 'muted') => h('span', { class: `badge badge-${tone}` }, label);
-const empty = (iconName, text) => h('div', { class: 'empty' }, icon(iconName, 'icon'), h('p', null, text));
-const loading = (text) => h('div', { class: 'loading' }, icon('loader-circle', 'icon spin'), text);
-const memberId = (id) => (id ? h('span', { class: 'mono' }, String(id)) : '—');
-
-function tabBar(prefix, items, current, onPick) {
-  const go = (key) => { if (key !== current) onPick(key); };
-  return h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Views' },
-    items.map(([key, label, iconName]) => h('button', {
-      type: 'button', role: 'tab', class: 'tab', id: `${prefix}-tab-${key}`,
-      'aria-selected': String(current === key), tabindex: current === key ? '0' : '-1',
-      onclick: () => go(key),
-      onkeydown: (event) => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-        if (!step) return;
-        event.preventDefault();
-        const at = items.findIndex(([value]) => value === current);
-        go(items[(at + step + items.length) % items.length][0]);
-      },
-    }, icon(iconName, 'icon icon-xs'), h('span', null, label))));
-}
-
-function pageFrame(prefix, tabs, st, ctx, reload, label) {
-  const toolbar = h('div', { class: 'action-row' },
-    tabBar(prefix, tabs, st.tab, (key) => { st.tab = key; ctx.refresh({ focus: `${prefix}-tab-${key}` }); }),
-    button(st.loading ? 'Refreshing…' : 'Refresh', {
-      kind: 'ghost', small: true, icon: st.loading ? 'loader-circle' : 'refresh-cw', disabled: st.loading,
-      onclick: () => { st.loaded = false; reload(ctx, st); },
-    }));
-  if (!st.loaded && st.loading) return { toolbar, blocked: h('div', null, toolbar, loading(`Loading ${label}…`)) };
-  if (st.error && !st.data) {
-    return {
-      toolbar,
-      blocked: h('div', null, toolbar, alert('error', 'triangle-alert', st.error),
-        h('div', { class: 'action-row' }, button('Try again', { kind: 'secondary', icon: 'refresh-cw', onclick: () => reload(ctx, st) }))),
-    };
-  }
-  return { toolbar, blocked: null };
-}
-
-function dataTable(headers, bodyRows) {
-  return h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
-    h('thead', null, h('tr', null, headers.map((label) => h('th', { scope: 'col' }, label)))),
-    h('tbody', null, bodyRows.map((cells) => h('tr', null, cells.map((cell) => h('td', null, cell)))))));
-}
-
-function factsByName(entries) {
-  return h('dl', { class: 'facts' }, entries.map(([label, value]) => h('div', null,
-    h('dt', null, label), h('dd', null, typeof value === 'number' ? number(value) : value))));
-}
-
-function textBox(label, value, oninput, { hint, max = 200, placeholder, type = 'text' } = {}) {
-  const id = uid('text');
-  return field({ id, label, hint, control: h('input', { class: 'input', id, type, maxlength: max, placeholder, value: value ?? '', oninput: (event) => oninput(event.target.value) }) });
-}
-
-function numberBox(label, value, oninput, { hint, min = 0, max = 1000 } = {}) {
-  const id = uid('number');
-  return field({ id, label, hint, control: h('input', {
-    class: 'input input-number mono', id, type: 'number', min, max, step: 1, inputmode: 'numeric', value: value ?? 0,
-    oninput: (event) => oninput(Number.isNaN(event.target.valueAsNumber) ? min : event.target.valueAsNumber),
-  }) });
-}
-
-function toggleBox(label, checked, onchange, hint) {
-  const id = uid('toggle');
-  return field({ id, label, hint, control: h('input', {
-    type: 'checkbox', role: 'switch', class: 'switch', id, checked: Boolean(checked),
-    onchange: (event) => onchange(event.target.checked),
-  }) });
-}
-
-function optionNodes(options) {
-  return options.map((option) => (option.group
-    ? h('optgroup', { label: option.group }, option.options.map((item) => h('option', { value: item.value }, item.label)))
-    : h('option', { value: option.value }, option.label)));
-}
-
-function selectBox(label, value, options, onchange, { hint, none } = {}) {
-  const id = uid('select');
-  const node = h('select', { class: 'select', id, onchange: (event) => onchange(event.target.value || null) },
-    none !== undefined && h('option', { value: '' }, none), optionNodes(options));
-  node.value = value ?? '';
-  return field({ id, label, hint, control: node });
-}
-
-function rolesBox(ctx, label, selected, onchange, hint) {
-  const id = uid('roles');
-  const chosen = new Set(rows(selected));
-  const options = roleOptions(ctx.data).map((option) => {
-    const node = h('option', { value: option.value }, option.label);
-    node.selected = chosen.has(option.value);
-    return node;
-  });
-  return field({ id, label, hint, control: h('select', {
-    class: 'select', id, multiple: true, size: Math.min(6, Math.max(3, options.length)),
-    onchange: (event) => onchange([...event.target.selectedOptions].map((option) => option.value)),
-  }, options) });
-}
-
-function discordChannel(ctx, channelId) {
-  if (!channelId) return '—';
-  const href = `https://discord.com/channels/${ctx.data.guild.id}/${channelId}`;
-  return h('a', { class: 'more-link', href, target: '_blank', rel: 'noopener noreferrer' }, `#${ctx.channel(channelId) ?? channelId}`);
-}
-
-const STATUS_TONE = {
-  open: 'warning', claimed: 'info', resolved: 'success', dismissed: 'muted', closed: 'muted',
-  pending: 'warning', info_requested: 'info', approved: 'success', denied: 'error',
+const arr = (value) => (Array.isArray(value) ? value : []);
+const int = (value, fallback = 0) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
 };
-const statusBadge = (status) => badge(textOr(status, 'unknown').replaceAll('_', ' '), STATUS_TONE[status] ?? 'muted');
+const text = (value, fallback = '') => (typeof value === 'string' && value.trim() ? value.trim() : fallback);
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-// ---- Support Inbox --------------------------------------------------------------------------
+const badge = (label, tone = 'muted') => h('span', { class: `badge badge-${tone}` }, String(label));
+
+const STATUS_TONES = {
+  open: 'warning',
+  claimed: 'info',
+  pending: 'warning',
+  info_requested: 'info',
+  approved: 'success',
+  denied: 'error',
+  resolved: 'success',
+  dismissed: 'muted',
+  closed: 'muted',
+  active: 'success',
+  expired: 'muted',
+};
+
+function statusBadge(status) {
+  const clean = text(status, 'unknown').toLowerCase();
+  return badge(clean.replace(/_/g, ' '), STATUS_TONES[clean] ?? 'muted');
+}
+
+function when(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value <= 0) return '—';
+  return h('span', { title: new Date(value).toLocaleString() }, ago(value));
+}
+
+const S = {
+  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' },
+  metrics: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px', margin: '0 0 18px' },
+  metric: { padding: '14px 16px', border: '1px solid var(--line)', background: 'var(--panel)' },
+  metricLabel: { margin: '0 0 6px', color: 'var(--stone)', fontSize: '12px', letterSpacing: '0.04em', textTransform: 'uppercase' },
+  metricValue: { margin: '0', fontFamily: 'var(--mono)', fontSize: '22px' },
+  row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' },
+  between: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' },
+  item: { padding: '12px 0', borderTop: '1px solid var(--line)' },
+  muted: { color: 'var(--stone)', fontSize: '13px', margin: '2px 0 0' },
+  mono: { fontFamily: 'var(--mono)', fontSize: '12px', overflowWrap: 'anywhere' },
+  tabs: { margin: '0 0 16px' },
+  stack: { display: 'flex', flexDirection: 'column', gap: '10px' },
+  chips: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '4px 0 0' },
+};
+
+let uid = 0;
+const nextId = (prefix) => `v15-${prefix}-${(uid += 1)}`;
+
+// A labelled control: the same field() from /ui.js keeps the label/hint layout of every other page.
+function control(label, hint, node) {
+  const id = node.id || nextId('field');
+  node.id = id;
+  return h('div', { class: 'field field-stacked' },
+    h('div', { class: 'field-text' },
+      h('label', { class: 'field-label', for: id }, label),
+      hint && h('p', { class: 'field-hint' }, hint)),
+    h('div', { class: 'field-control' }, node));
+}
+
+function numberInput(label, hint, value, { min, max, step = 1, unit, onChange } = {}) {
+  const input = h('input', {
+    type: 'number', class: 'input input-number mono', min, max, step, inputmode: 'numeric',
+    value: Number.isFinite(Number(value)) ? Number(value) : 0,
+    oninput: (event) => onChange(Number.isNaN(event.target.valueAsNumber) ? min ?? 0 : event.target.valueAsNumber),
+  });
+  return control(label, hint, unit ? h('div', { class: 'with-unit' }, input, h('span', { class: 'unit' }, unit)) : input);
+}
+
+function textInput(label, hint, value, { placeholder, maxlength = 400, mono, onChange } = {}) {
+  const input = h('input', {
+    type: 'text', class: `input${mono ? ' mono' : ''}`, value: text(value), placeholder, maxlength,
+    autocomplete: 'off', spellcheck: 'false', oninput: (event) => onChange(event.target.value),
+  });
+  return control(label, hint, input);
+}
+
+function dropdown(label, hint, value, options, { none = 'Not set', onChange } = {}) {
+  const select = h('select', { class: 'select', onchange: (event) => onChange(event.target.value || null) },
+    none !== null && h('option', { value: '' }, none),
+    options.map((option) => h('option', { value: option.value }, option.label)));
+  select.value = text(value);
+  return control(label, hint, select);
+}
+
+const channelList = (ctx) => channelOptions(ctx.data, ['text', 'announcement']);
+const roleList = (ctx) => arr(ctx.data?.roles).map((role) => ({ value: role.id, label: role.name }));
+
+// Chips for a list of IDs, each removable, with a dropdown that adds one more.
+function idListEditor(label, hint, ids, options, { onChange, disabled }) {
+  const values = arr(ids).filter(Boolean);
+  const nameOf = (id) => options.find((option) => option.value === id)?.label ?? id;
+  const available = options.filter((option) => !values.includes(option.value));
+  const select = h('select', {
+    class: 'select', disabled: disabled || available.length === 0,
+    onchange: (event) => event.target.value && onChange([...values, event.target.value]),
+  },
+  h('option', { value: '' }, available.length ? 'Add…' : 'Nothing left to add'),
+  available.map((option) => h('option', { value: option.value }, option.label)));
+
+  return control(label, hint, h('div', null,
+    values.length > 0
+      ? h('ul', { class: 'chips', style: S.chips }, values.map((id) => h('li', { class: 'chip' },
+        h('span', null, nameOf(id)),
+        h('button', {
+          type: 'button', class: 'chip-x', 'aria-label': `Remove ${nameOf(id)}`, disabled,
+          onclick: () => onChange(values.filter((entry) => entry !== id)),
+        }, icon('x', 'icon icon-xs')))))
+      : h('p', { class: 'field-hint' }, 'None selected.'),
+    select));
+}
+
+// ---- 1. Unified support inbox -----------------------------------------------------------------
 
 const INBOX_TABS = [
-  ['open', 'All Open', 'message-square'],
-  ['tickets', 'Tickets', 'ticket'],
-  ['modmail', 'Modmail', 'messages-square'],
-  ['reports', 'Member Reports', 'triangle-alert'],
-  ['appeals', 'Ban Appeals', 'gavel'],
-  ['settings', 'Settings', 'settings'],
+  { key: 'all', label: 'All open' },
+  { key: 'tickets', label: 'Tickets' },
+  { key: 'modmail', label: 'Modmail' },
+  { key: 'reports', label: 'Reports' },
+  { key: 'appeals', label: 'Appeals' },
+  { key: 'settings', label: 'Settings' },
 ];
 
 function inboxState(ctx) {
-  return (ctx.ui.supportInbox ??= {
-    loaded: false, loading: false, error: null, data: null, drafts: null, tab: 'open', busy: null,
-    snippetName: '', snippetBody: '',
+  return (ctx.ui.v15Inbox ??= {
+    loaded: false,
+    loading: false,
+    busy: false,
+    tab: 'all',
+    data: null,
+    error: null,
+    drafts: {},
   });
 }
 
-async function loadInbox(ctx, st) {
+async function refreshInbox(ctx, st) {
   if (st.loading) return;
   st.loading = true;
-  st.error = null;
-  ctx.refresh();
   try {
-    st.data = await ctx.fetch('/v15/inbox');
-    st.drafts = clone(st.data.configs ?? {});
+    st.data = await ctx.fetch('/v15/inbox?limit=25&reportStatus=all&appealStatus=open');
     st.loaded = true;
+    st.error = null;
   } catch (error) {
     st.error = error.message;
   } finally {
@@ -156,277 +166,377 @@ async function loadInbox(ctx, st) {
   }
 }
 
-async function runInbox(ctx, st, key, action, message) {
+// One action: mark busy, run it, toast the result, reload the inbox.
+async function inboxAction(ctx, st, work, done) {
   if (st.busy) return;
-  st.busy = key;
+  st.busy = true;
   ctx.refresh();
   try {
-    await action();
-    await loadInbox(ctx, st);
-    if (message) ctx.toast(message, 'success');
+    await work();
+    if (done) ctx.toast(done, 'success');
+    st.loaded = false;
+    await refreshInbox(ctx, st);
   } catch (error) {
     ctx.toast(error.message, 'error');
   } finally {
-    st.busy = null;
+    st.busy = false;
     ctx.refresh();
   }
 }
 
-function inboxOpen(ctx, data) {
-  const tickets = rows(data.tickets);
-  const threads = rows(data.modmail);
-  const reports = rows(data.reports?.reports);
-  const appeals = rows(data.appeals);
-  const openReports = reports.filter((item) => item.status === 'open' || item.status === 'claimed');
-  const openAppeals = appeals.filter((item) => item.status === 'pending' || item.status === 'info_requested');
-  const recent = [
-    ...tickets.map((item) => ['Ticket', item.category_name || 'Support ticket', item.user_id, item.claimed_by ? 'claimed' : 'open', item.created_at]),
-    ...threads.filter((item) => item.status === 'open').map((item) => ['Modmail', item.subject || `Conversation #${item.id}`, item.userId, item.status, item.lastMessageAt ?? item.updatedAt]),
-    ...openReports.map((item) => ['Report', item.reason, item.reporterId, item.status, item.createdAt]),
-    ...openAppeals.map((item) => ['Appeal', item.form?.reason || `Appeal #${item.id}`, item.userId, item.status, item.createdAt]),
-  ].sort((a, b) => (b[4] ?? 0) - (a[4] ?? 0)).slice(0, 12);
-
-  return [
-    factsByName([
-      ['Open tickets', tickets.length],
-      ['Open modmail', threads.filter((item) => item.status === 'open').length],
-      ['Open reports', openReports.length],
-      ['Pending appeals', openAppeals.length],
-    ]),
-    recent.length
-      ? dataTable(['Type', 'Subject', 'From', 'Status', 'When'], recent.map(([kind, subject, who, status, at]) => [
-        badge(kind, 'muted'), textOr(subject), memberId(who), statusBadge(status), when(at),
-      ]))
-      : empty('check', 'Nothing is waiting for an answer. New tickets, modmail, reports and appeals show up here.'),
-  ];
+function draftFor(st, section) {
+  return (st.drafts[section] ??= {});
 }
 
-function inboxTickets(ctx, data) {
-  const tickets = rows(data.tickets);
-  if (!tickets.length) return empty('ticket', 'No open tickets. Tickets opened from a panel appear here.');
-  return dataTable(['Channel', 'Category', 'Opened by', 'Status', 'Created'], tickets.map((ticket) => [
-    discordChannel(ctx, ticket.channel_id), textOr(ticket.category_name, 'No category'), memberId(ticket.user_id),
-    statusBadge(ticket.claimed_by ? 'claimed' : 'open'), when(ticket.created_at),
-  ]));
+function modmailPanel(ctx, st, d) {
+  const threads = arr(d.threads);
+  if (!threads.length) {
+    return h('p', { class: 'empty' }, st.loaded ? 'No modmail conversations in this view.' : 'Loading modmail…');
+  }
+  return h('div', { style: S.stack }, threads.slice(0, 20).map((thread) => h('div', { style: S.item },
+    h('div', { style: S.between },
+      h('div', null,
+        h('p', { style: { margin: '0' } },
+          h('strong', null, thread.subject ? String(thread.subject) : `Conversation #${thread.id}`),
+          ' ',
+          statusBadge(thread.status)),
+        h('p', { style: S.muted },
+          `${text(thread.threadCode, `#${thread.id}`)} · ${thread.messageCount ?? 0} messages · started `,
+          when(thread.createdAt))),
+      h('div', { style: S.row },
+        thread.channelId && h('a', {
+          class: 'btn btn-ghost btn-small',
+          href: `https://discord.com/channels/${ctx.data.guild.id}/${thread.channelId}`,
+          target: '_blank', rel: 'noopener',
+        }, icon('external-link', 'icon'), h('span', null, 'Channel')),
+        thread.status === 'open' && button('Close', {
+          kind: 'ghost', small: true, icon: 'check', disabled: ctx.readOnly || st.busy,
+          onclick: () => inboxAction(ctx, st,
+            () => ctx.post(`/v15/modmail/${thread.id}/close`, { reason: 'Closed from the support inbox' }),
+            `Conversation #${thread.id} closed.`),
+        }))))));
 }
 
-function snippetsPanel(ctx, st, data) {
-  const snippets = rows(data.snippets);
-  const busy = ctx.readOnly || Boolean(st.busy);
-  return group('Saved replies', 'Staff paste these into a modmail thread with one command.',
-    snippets.length
-      ? dataTable(['Name', 'Text', 'Uses', ''], snippets.map((snippet) => [
-        h('span', { class: 'mono' }, snippet.name), h('span', { class: 'muted' }, snippet.content), number(snippet.uses ?? 0),
-        button('Delete', {
-          kind: 'ghost', small: true, icon: 'trash-2', disabled: busy,
-          onclick: () => {
-            if (!confirm(`Delete the saved reply “${snippet.name}”?`)) return;
-            runInbox(ctx, st, `snippet-${snippet.name}`, () => ctx.del(`/v15/modmail/snippets/${encodeURIComponent(snippet.name)}`), 'Saved reply deleted.');
-          },
+function ticketsPanel(ctx, st, d) {
+  const tickets = d.tickets ?? {};
+  const transcripts = arr(tickets.transcripts);
+  const link = h('a', { class: 'btn btn-ghost btn-small', href: ctx.href('tickets') },
+    icon('ticket', 'icon'), h('span', null, 'All tickets'));
+  if (!transcripts.length) {
+    return h('div', null,
+      h('p', { class: 'empty' }, 'No saved ticket conversations yet.'),
+      h('div', { style: S.row }, link));
+  }
+  return h('div', null,
+    h('div', { style: S.between },
+      h('p', { style: S.muted }, `${number(tickets.total ?? transcripts.length)} saved conversations.`),
+      link),
+    h('div', { style: S.stack }, transcripts.slice(0, 20).map((entry) => h('div', { style: S.item },
+      h('div', { style: S.between },
+        h('div', null,
+          h('p', { style: { margin: '0' } },
+            h('strong', null, `#${text(entry.channelName, 'ticket')}`),
+            ' ',
+            badge(text(entry.categoryName, 'No category'), 'muted')),
+          h('p', { style: S.muted },
+            `${text(entry.username, 'Unknown member')} · ${entry.messageCount ?? 0} messages · closed `,
+            when(entry.closedAt))),
+        h('div', { style: S.row },
+          entry.claimedByName && badge(`Claimed by ${entry.claimedByName}`, 'info'),
+          entry.rating != null && badge(`${entry.rating}/5`, 'muted')))))));
+}
+
+function reportsPanel(ctx, st, d) {
+  const reports = arr(d.reports?.list);
+  const stats = d.reports?.stats ?? {};
+  if (!reports.length) return h('p', { class: 'empty' }, 'No member reports in this view.');
+  return h('div', null,
+    h('p', { style: S.muted },
+      `${number(stats.open ?? 0)} open · ${number(stats.claimed ?? 0)} claimed · ${number(stats.total ?? 0)} all time`),
+    h('div', { style: S.stack }, reports.slice(0, 25).map((report) => h('div', { style: S.item },
+      h('div', { style: S.between },
+        h('div', null,
+          h('p', { style: { margin: '0' } },
+            h('strong', null, `Report #${report.id}`),
+            ' ',
+            statusBadge(report.status)),
+          h('p', { style: S.muted },
+            `Target ${text(report.targetTag, text(report.targetId, 'unknown'))} · reported by `,
+            text(report.reporterTag, report.reporterId ?? 'unknown'),
+            report.createdAt ? ' · ' : '',
+            report.createdAt ? when(report.createdAt) : ''),
+          report.reason && h('p', { style: { margin: '6px 0 0' } }, String(report.reason))),
+        ['open', 'claimed'].includes(text(report.status)) && h('div', { style: S.row },
+          button('Resolve', {
+            kind: 'primary', small: true, icon: 'check', disabled: ctx.readOnly || st.busy,
+            onclick: () => inboxAction(ctx, st,
+              () => ctx.post(`/v15/reports/${report.id}/status`, { status: 'resolved' }),
+              `Report #${report.id} resolved.`),
+          }),
+          button('Dismiss', {
+            kind: 'ghost', small: true, icon: 'x', disabled: ctx.readOnly || st.busy,
+            onclick: () => inboxAction(ctx, st,
+              () => ctx.post(`/v15/reports/${report.id}/status`, { status: 'dismissed' }),
+              `Report #${report.id} dismissed.`),
+          })))))));
+}
+
+function appealsPanel(ctx, st, d) {
+  const appeals = arr(d.appeals?.list);
+  if (!appeals.length) return h('p', { class: 'empty' }, 'No ban appeals in this view.');
+  return h('div', { style: S.stack }, appeals.slice(0, 25).map((appeal) => h('div', { style: S.item },
+    h('div', { style: S.between },
+      h('div', null,
+        h('p', { style: { margin: '0' } },
+          h('strong', null, `Appeal #${appeal.id}`),
+          ' ',
+          statusBadge(appeal.status)),
+        h('p', { style: S.muted },
+          `${appeal.userId} · submitted `,
+          when(appeal.createdAt),
+          appeal.caseId ? ` · case #${appeal.caseId}` : ''),
+        appeal.form?.reason && h('p', { style: { margin: '6px 0 0' } }, String(appeal.form.reason))),
+      ['pending', 'info_requested'].includes(text(appeal.status)) && h('div', { style: S.row },
+        button('Approve & unban', {
+          kind: 'primary', small: true, icon: 'check', disabled: ctx.readOnly || st.busy,
+          onclick: () => inboxAction(ctx, st,
+            () => ctx.post(`/v15/appeals/${appeal.id}/review`, { decision: 'approved', unban: true }),
+            `Appeal #${appeal.id} approved.`),
         }),
-      ]))
-      : h('p', { class: 'field-hint' }, 'No saved replies yet.'),
-    textBox('Reply name', st.snippetName, (value) => { st.snippetName = value; }, { max: 40 }),
-    textBox('Reply text', st.snippetBody, (value) => { st.snippetBody = value; }, { max: 1800 }),
-    h('div', { class: 'action-row' }, button('Save reply', {
-      kind: 'secondary', icon: 'plus', disabled: busy,
-      onclick: () => runInbox(ctx, st, 'snippet', async () => {
-        await ctx.post('/v15/modmail/snippets', { name: st.snippetName.trim(), content: st.snippetBody.trim() });
-        st.snippetName = '';
-        st.snippetBody = '';
-      }, 'Saved reply added.'),
-    })));
-}
-
-function blocksPanel(ctx, st, data) {
-  const blocks = rows(data.modmailBlocks);
-  return group('Blocked members', 'Blocked members cannot start a modmail conversation.',
-    blocks.length
-      ? dataTable(['Member', 'Reason', 'Blocked', ''], blocks.map((block) => [
-        memberId(block.userId), textOr(block.reason, 'No reason'), when(block.createdAt),
-        button('Unblock', {
-          kind: 'ghost', small: true, icon: 'lock-open', disabled: ctx.readOnly || Boolean(st.busy),
-          onclick: () => runInbox(ctx, st, `unblock-${block.userId}`, () => ctx.del(`/v15/modmail/blocks/${block.userId}`), 'Member unblocked.'),
+        button('Ask for more', {
+          kind: 'secondary', small: true, icon: 'circle-help', disabled: ctx.readOnly || st.busy,
+          onclick: () => inboxAction(ctx, st,
+            () => ctx.post(`/v15/appeals/${appeal.id}/review`, { decision: 'info_requested' }),
+            `Appeal #${appeal.id}: more information requested.`),
         }),
-      ]))
-      : h('p', { class: 'field-hint' }, 'Nobody is blocked from modmail.'));
+        button('Deny', {
+          kind: 'ghost', small: true, icon: 'x', disabled: ctx.readOnly || st.busy,
+          onclick: () => inboxAction(ctx, st,
+            () => ctx.post(`/v15/appeals/${appeal.id}/review`, { decision: 'denied' }),
+            `Appeal #${appeal.id} denied.`),
+        }))))));
 }
 
-function inboxModmail(ctx, st, data) {
-  const threads = rows(data.modmail);
-  const close = (thread) => {
-    if (!confirm(`Close modmail thread #${thread.id}? The member can open a new one later.`)) return;
-    runInbox(ctx, st, `thread-${thread.id}`, () => ctx.post(`/v15/modmail/${thread.id}/close`, { reason: 'Closed from the dashboard' }), 'Thread closed.');
-  };
-  const threadTable = threads.length
-    ? dataTable(['Thread', 'Member', 'Status', 'Messages', 'Last activity', ''], threads.map((thread) => [
-      textOr(thread.subject, `Conversation #${thread.id}`), memberId(thread.userId), statusBadge(thread.status),
-      number(thread.messageCount ?? 0), when(thread.lastMessageAt ?? thread.updatedAt),
-      thread.status === 'open'
-        ? button('Close', { kind: 'ghost', small: true, icon: 'x', disabled: ctx.readOnly || Boolean(st.busy), onclick: () => close(thread) })
-        : '—',
-    ]))
-    : empty('messages-square', 'No modmail conversations yet.');
-  return [
-    group('Conversations', 'Direct messages from members, each with its own transcript.', threadTable),
-    snippetsPanel(ctx, st, data),
-    blocksPanel(ctx, st, data),
-  ];
-}
+// The settings tab edits three configs; each save posts only its own fields.
+function settingsPanel(ctx, st, d) {
+  const modmail = draftFor(st, 'modmail');
+  if (!Object.keys(modmail).length) Object.assign(modmail, d.modmail ?? {});
+  const reports = draftFor(st, 'reports');
+  if (!Object.keys(reports).length) Object.assign(reports, d.reports?.config ?? {});
+  const appeals = draftFor(st, 'appeals');
+  if (!Object.keys(appeals).length) Object.assign(appeals, d.appeals?.config ?? {});
 
-function inboxReports(ctx, st, data) {
-  const reports = rows(data.reports?.reports);
-  const stats = data.reportStats ?? {};
-  const facts = factsByName([
-    ['Total reports', stats.total ?? reports.length], ['Open', stats.openCount ?? 0],
-    ['Resolved', stats.byStatus?.resolved ?? 0], ['Dismissed', stats.byStatus?.dismissed ?? 0],
-  ]);
-  if (!reports.length) return [facts, empty('triangle-alert', 'No member reports yet. Reports filed with /report appear here.')];
+  const save = (section, path, body) => inboxAction(ctx, st,
+    () => ctx.patch(path, body),
+    `${section} settings saved.`);
 
-  const update = (report, status) => runInbox(ctx, st, `report-${report.id}`,
-    () => ctx.post(`/v15/reports/${report.id}/status`, { status, note: `Marked ${status} from the dashboard` }),
-    `Report #${report.id} marked ${status}.`);
-  const actions = (report) => {
-    if (report.status === 'resolved' || report.status === 'dismissed') return '—';
-    const busy = ctx.readOnly || Boolean(st.busy);
-    return h('div', { class: 'action-row' },
-      report.status === 'open' && button('Claim', { kind: 'secondary', small: true, disabled: busy, onclick: () => update(report, 'claimed') }),
-      button('Resolve', { kind: 'secondary', small: true, icon: 'check', disabled: busy, onclick: () => update(report, 'resolved') }),
-      button('Dismiss', { kind: 'ghost', small: true, icon: 'x', disabled: busy, onclick: () => update(report, 'dismissed') }));
-  };
+  const channels = channelList(ctx);
+  const roles = roleList(ctx);
 
-  return [facts, dataTable(['Report', 'Target', 'Reporter', 'Status', 'When', ''], reports.map((report) => [
-    textOr(report.reason, `Report #${report.id}`), textOr(report.targetTag, report.targetId),
-    textOr(report.reporterTag, report.reporterId), statusBadge(report.status), when(report.createdAt), actions(report),
-  ]))];
-}
-
-function inboxAppeals(ctx, st, data) {
-  const appeals = rows(data.appeals);
-  if (!appeals.length) return empty('gavel', 'No ban appeals yet. Appeals sent through the public form appear here.');
-  const review = (appeal, decision) => {
-    if (decision === 'approved' && !confirm(`Approve appeal #${appeal.id} and unban the member?`)) return;
-    runInbox(ctx, st, `appeal-${appeal.id}`,
-      () => ctx.post(`/v15/appeals/${appeal.id}/review`, { decision, reason: '', unban: decision === 'approved' }),
-      `Appeal #${appeal.id} ${decision.replaceAll('_', ' ')}.`);
-  };
-  const actions = (appeal) => {
-    if (appeal.status === 'approved' || appeal.status === 'denied') return '—';
-    const busy = ctx.readOnly || Boolean(st.busy);
-    return h('div', { class: 'action-row' },
-      button('Approve', { kind: 'secondary', small: true, icon: 'check', disabled: busy, onclick: () => review(appeal, 'approved') }),
-      button('Deny', { kind: 'ghost', small: true, icon: 'x', disabled: busy, onclick: () => review(appeal, 'denied') }),
-      appeal.status === 'pending' && button('Ask for info', { kind: 'ghost', small: true, icon: 'circle-help', disabled: busy, onclick: () => review(appeal, 'info_requested') }));
-  };
-  return dataTable(['Appeal', 'Member', 'Case', 'Status', 'Reason', 'When', ''], appeals.map((appeal) => [
-    h('span', { class: 'mono' }, `#${appeal.id}`), textOr(appeal.form?.userTag, appeal.userId),
-    appeal.caseId ? h('span', { class: 'mono' }, `#${appeal.caseId}`) : '—', statusBadge(appeal.status),
-    textOr(appeal.form?.reason, 'No reason given'), when(appeal.createdAt), actions(appeal),
-  ]));
-}
-
-function inboxSettings(ctx, st, data) {
-  const drafts = st.drafts ?? clone(data.configs ?? {});
-  const config = (key) => (drafts[key] ??= {});
-  const channels = channelOptions(ctx.data);
-  const busy = ctx.readOnly || Boolean(st.busy);
-  const modmail = config('modmail');
-  const reports = config('reports');
-  const appeals = config('appeals');
-  const save = (key, path) => runInbox(ctx, st, `config-${key}`, () => ctx.put(path, drafts[key]), 'Settings saved.');
-  const saveRow = (label, onclick) => h('div', { class: 'action-row' }, button(label, { kind: 'secondary', icon: 'check', disabled: busy, onclick }));
-
-  return [
-    group('Modmail', 'Members DM the bot to reach staff privately.',
-      toggleBox('Modmail on', modmail.enabled, (value) => { modmail.enabled = value; }),
-      selectBox('Inbox channel', modmail.inboxChannelId, channels, (value) => { modmail.inboxChannelId = value; }, { none: 'Not set' }),
-      selectBox('Log channel', modmail.logChannelId, channels, (value) => { modmail.logChannelId = value; }, { none: 'Use the inbox channel' }),
-      toggleBox('Anonymous replies', modmail.anonymousReplies, (value) => { modmail.anonymousReplies = value; }, 'Staff replies do not show the staff name.'),
-      numberBox('Auto-close after', modmail.autoCloseHours, (value) => { modmail.autoCloseHours = value; }, { hint: 'Hours of silence. 0 keeps it open.', min: 0, max: 720 }),
-      saveRow('Save modmail settings', () => save('modmail', '/v15/modmail/config'))),
-    group('Member reports', 'Members report a message or a member from a context menu.',
-      toggleBox('Reports on', reports.enabled, (value) => { reports.enabled = value; }),
-      selectBox('Report channel', reports.channelId, channels, (value) => { reports.channelId = value; }, { none: 'Not set' }),
-      toggleBox('Allow reporting yourself', reports.allowSelfReport, (value) => { reports.allowSelfReport = value; }),
-      toggleBox('Hide the reporter name', reports.anonymousReporter, (value) => { reports.anonymousReporter = value; }),
-      toggleBox('DM the reporter when resolved', reports.dmReporterOnResolve, (value) => { reports.dmReporterOnResolve = value; }),
-      numberBox('Cooldown between reports', reports.cooldownSec, (value) => { reports.cooldownSec = value; }, { hint: 'Seconds. 0 removes the cooldown.', min: 0, max: 86_400 }),
-      saveRow('Save report settings', () => save('reports', '/v15/reports/config'))),
-    group('Ban appeals', 'A public form banned members use to ask for another look.',
-      toggleBox('Appeals open', appeals.enabled, (value) => { appeals.enabled = value; }),
-      selectBox('Review channel', appeals.reviewChannelId, channels, (value) => { appeals.reviewChannelId = value; }, { none: 'Not set' }),
-      numberBox('Wait before appealing again', appeals.cooldownDays, (value) => { appeals.cooldownDays = value; }, { hint: 'Days after a denied appeal.', min: 0, max: 365 }),
-      toggleBox('Allow appeals from unbanned members', appeals.allowUnbanned, (value) => { appeals.allowUnbanned = value; }),
-      toggleBox('DM the decision', appeals.dmOnDecision, (value) => { appeals.dmOnDecision = value; }),
-      textBox('Public invite link', appeals.inviteUrl, (value) => { appeals.inviteUrl = value; }, { hint: 'Shown to banned members after approval.', max: 200, placeholder: 'https://discord.gg/…' }),
-      saveRow('Save appeal settings', () => save('appeals', '/v15/appeals/config'))),
-  ];
+  return h('div', { style: S.grid },
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Modmail'),
+        h('p', { class: 'group-intro' }, 'Direct messages to the bot become one staff conversation per member.')),
+      h('div', { class: 'group-body' },
+        h('label', { class: 'field' },
+          h('div', { class: 'field-text' },
+            h('span', { class: 'field-label' }, 'Modmail'),
+            h('p', { class: 'field-hint' }, 'Turn member DMs into staff conversations.')),
+          h('div', { class: 'field-control' }, h('input', {
+            type: 'checkbox', role: 'switch', class: 'switch', checked: Boolean(modmail.enabled), disabled: ctx.readOnly,
+            onchange: (event) => { modmail.enabled = event.target.checked; },
+          }))),
+        dropdown('Inbox channel', 'Where new conversations are announced.', modmail.inboxChannelId,
+          channels, { none: 'Not set', onChange: (value) => { modmail.inboxChannelId = value; } }),
+        dropdown('Category', 'Where the per-member channels are created.', modmail.categoryId,
+          channelOptions(ctx.data, ['category']), { none: 'Not set', onChange: (value) => { modmail.categoryId = value; } }),
+        idListEditor('Staff roles', 'Roles that can see and answer modmail.', modmail.staffRoleIds, roles, {
+          disabled: ctx.readOnly, onChange: (ids) => { modmail.staffRoleIds = ids; ctx.refresh(); },
+        }),
+        numberInput('Close after', 'Hours of silence before a conversation closes itself. 0 keeps it open.', modmail.autoCloseHours,
+          { min: 0, max: 720, unit: 'h', onChange: (value) => { modmail.autoCloseHours = value; } }),
+        h('div', { class: 'action-row' },
+          button('Save modmail', {
+            kind: 'primary', icon: 'check', disabled: ctx.readOnly || st.busy,
+            onclick: () => save('Modmail', '/v15/modmail', {
+              enabled: Boolean(modmail.enabled),
+              inboxChannelId: modmail.inboxChannelId || null,
+              categoryId: modmail.categoryId || null,
+              staffRoleIds: arr(modmail.staffRoleIds),
+              autoCloseHours: clamp(int(modmail.autoCloseHours), 0, 720),
+            }),
+          })))),
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Member reports'),
+        h('p', { class: 'group-intro' }, 'Members report each other with a message link; staff work the queue here.')),
+      h('div', { class: 'group-body' },
+        dropdown('Report channel', 'Where new reports are posted.', reports.channelId, channels,
+          { none: 'Not set', onChange: (value) => { reports.channelId = value; } }),
+        numberInput('Between reports', 'Seconds one member must wait before reporting again.', reports.cooldownSec,
+          { min: 0, max: 86_400, unit: 's', onChange: (value) => { reports.cooldownSec = value; } }),
+        h('div', { class: 'action-row' },
+          button('Save reports', {
+            kind: 'primary', icon: 'check', disabled: ctx.readOnly || st.busy,
+            onclick: () => save('Report', '/v15/reports', {
+              enabled: reports.enabled !== false,
+              channelId: reports.channelId || null,
+              cooldownSec: clamp(int(reports.cooldownSec), 0, 86_400),
+            }),
+          })))),
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Ban appeals'),
+        h('p', { class: 'group-intro' }, 'A public page where banned members can ask to come back.')),
+      h('div', { class: 'group-body' },
+        h('label', { class: 'field' },
+          h('div', { class: 'field-text' },
+            h('span', { class: 'field-label' }, 'Appeals open'),
+            h('p', { class: 'field-hint' }, 'When this is off, the public page answers as if it does not exist.')),
+          h('div', { class: 'field-control' }, h('input', {
+            type: 'checkbox', role: 'switch', class: 'switch', checked: Boolean(appeals.enabled), disabled: ctx.readOnly,
+            onchange: (event) => { appeals.enabled = event.target.checked; },
+          }))),
+        dropdown('Review channel', 'Where new appeals are posted for staff.', appeals.reviewChannelId,
+          channels, { none: 'Not set', onChange: (value) => { appeals.reviewChannelId = value; } }),
+        numberInput('Cooldown', 'Days a member waits after a denial before appealing again.', appeals.cooldownDays,
+          { min: 0, max: 365, unit: 'days', onChange: (value) => { appeals.cooldownDays = value; } }),
+        h('p', { class: 'field-hint' },
+          'Public page: ',
+          h('a', { href: `/appeals/${ctx.data.guild.id}`, target: '_blank', rel: 'noopener' }, `/appeals/${ctx.data.guild.id}`)),
+        h('div', { class: 'action-row' },
+          button('Save appeals', {
+            kind: 'primary', icon: 'check', disabled: ctx.readOnly || st.busy,
+            onclick: () => save('Appeal', '/v15/appeals', {
+              enabled: Boolean(appeals.enabled),
+              reviewChannelId: appeals.reviewChannelId || null,
+              cooldownDays: clamp(int(appeals.cooldownDays), 0, 365),
+            }),
+          })))));
 }
 
 export const supportInboxPage = {
   key: 'inbox',
   label: 'Support Inbox',
-  icon: 'message-square',
+  icon: 'messages-square',
   group: 'Community',
-  intro: 'One queue for tickets, modmail, member reports and ban appeals.',
+  intro: 'One queue for tickets, modmail, member reports and ban appeals, with the settings that feed them.',
   render(ctx) {
     const st = inboxState(ctx);
-    if (!st.loaded && !st.loading && !st.error) loadInbox(ctx, st);
-    const { toolbar, blocked } = pageFrame('inbox', INBOX_TABS, st, ctx, loadInbox, 'the support inbox');
-    if (blocked) return blocked;
+    if (!st.loaded && !st.loading && !st.error) refreshInbox(ctx, st);
 
-    const data = st.data ?? {};
-    let body;
-    if (st.tab === 'tickets') body = inboxTickets(ctx, data);
-    else if (st.tab === 'modmail') body = inboxModmail(ctx, st, data);
-    else if (st.tab === 'reports') body = inboxReports(ctx, st, data);
-    else if (st.tab === 'appeals') body = inboxAppeals(ctx, st, data);
-    else if (st.tab === 'settings') body = inboxSettings(ctx, st, data);
-    else body = inboxOpen(ctx, data);
+    const d = st.data ?? {};
+    const tab = INBOX_TABS.some((entry) => entry.key === st.tab) ? st.tab : 'all';
+    const threads = arr(d.threads);
+    const reports = arr(d.reports?.list);
+    const appeals = arr(d.appeals?.list);
+    const transcripts = arr(d.tickets?.transcripts);
 
-    return h('div', { class: 'inbox-page' }, toolbar, st.error && alert('error', 'triangle-alert', st.error), body);
+    const metrics = h('div', { style: S.metrics },
+      [['Open modmail', threads.filter((thread) => thread.status === 'open').length, 'message-square-text'],
+        ['Open reports', reports.filter((report) => ['open', 'claimed'].includes(report.status)).length, 'shield-alert'],
+        ['Pending appeals', appeals.filter((appeal) => appeal.status === 'pending').length, 'gavel'],
+        ['Saved tickets', Number(d.tickets?.total ?? transcripts.length), 'ticket']]
+        .map(([label, value, iconName]) => h('div', { style: S.metric },
+          h('p', { style: S.metricLabel }, label),
+          h('p', { style: S.metricValue }, icon(iconName, 'icon icon-xs'), ' ', number(value)))));
+
+    const panels = {
+      all: () => h('div', null,
+        h('section', { class: 'group' },
+          h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Modmail')),
+          h('div', { class: 'group-body' }, modmailPanel(ctx, st, d))),
+        h('section', { class: 'group' },
+          h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Reports')),
+          h('div', { class: 'group-body' }, reportsPanel(ctx, st, d))),
+        h('section', { class: 'group' },
+          h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Ban appeals')),
+          h('div', { class: 'group-body' }, appealsPanel(ctx, st, d)))),
+      tickets: () => h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Ticket conversations')),
+        h('div', { class: 'group-body' }, ticketsPanel(ctx, st, d))),
+      modmail: () => h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Modmail')),
+        h('div', { class: 'group-body' }, modmailPanel(ctx, st, d))),
+      reports: () => h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Member reports')),
+        h('div', { class: 'group-body' }, reportsPanel(ctx, st, d))),
+      appeals: () => h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Ban appeals')),
+        h('div', { class: 'group-body' }, appealsPanel(ctx, st, d))),
+      settings: () => settingsPanel(ctx, st, d),
+    };
+
+    return h('div', { class: 'v15-inbox' },
+      st.error && alert('error', 'triangle-alert', st.error,
+        h('div', { class: 'action-row' }, button('Try again', {
+          kind: 'secondary', small: true, icon: 'refresh-cw',
+          onclick: () => refreshInbox(ctx, st),
+        }))),
+      metrics,
+      h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Support inbox sections', style: S.tabs },
+        INBOX_TABS.map((entry) => h('button', {
+          type: 'button', role: 'tab', class: 'tab', id: `inbox-tab-${entry.key}`,
+          'aria-selected': String(entry.key === tab),
+          'aria-controls': `inbox-panel-${entry.key}`,
+          tabindex: entry.key === tab ? '0' : '-1',
+          onclick: () => { st.tab = entry.key; ctx.refresh(); },
+        }, entry.label))),
+      h('div', { role: 'tabpanel', id: `inbox-panel-${tab}`, 'aria-labelledby': `inbox-tab-${tab}` },
+        !st.loaded && st.loading ? h('p', { class: 'empty' }, 'Loading the support inbox…') : panels[tab]()));
   },
 };
 
-// ---- Melon Shield ---------------------------------------------------------------------------
+// ---- 2. Melon Shield --------------------------------------------------------------------------
 
 const SHIELD_TABS = [
-  ['raid', 'Raid Shield', 'shield-alert'],
-  ['antinuke', 'Anti-Nuke', 'shield-check'],
-  ['snapshots', 'Structure Snapshots', 'history'],
-  ['protection', 'Role Persistence & Lockdowns', 'users'],
+  { key: 'raid', label: 'Raid shield' },
+  { key: 'antinuke', label: 'Anti-nuke' },
+  { key: 'snapshots', label: 'Structure snapshots' },
+  { key: 'protection', label: 'Role persistence & lockdown' },
 ];
+
 const RAID_ACTIONS = [
-  { value: 'alert', label: 'Alert staff' },
-  { value: 'slowmode', label: 'Slowmode the channels' },
-  { value: 'kick_new', label: 'Kick the new joins' },
-  { value: 'lockdown', label: 'Lock the channels' },
+  ['alert', 'Alert staff only'],
+  ['slowmode', 'Slowmode the channels'],
+  ['kick_new', 'Kick the new accounts'],
+  ['lockdown', 'Lock the server'],
 ];
+
 const ANTINUKE_ACTIONS = [
-  { value: 'alert', label: 'Alert staff' },
-  { value: 'strip_roles', label: 'Strip the actor roles' },
+  ['alert', 'Alert staff only'],
+  ['strip_roles', 'Strip the dangerous roles'],
 ];
 
 function shieldState(ctx) {
-  return (ctx.ui.shieldPage ??= {
-    loaded: false, loading: false, error: null, data: null, drafts: null, tab: 'raid', busy: null,
-    snapshotName: '', diff: null, restore: null, lockReason: '',
+  return (ctx.ui.v15Shield ??= {
+    loaded: false,
+    loading: false,
+    busy: false,
+    tab: 'raid',
+    shield: null,
+    protection: null,
+    error: null,
+    drafts: {},
+    diff: null,
+    restorePlan: null,
+    snapshotName: '',
   });
 }
 
-async function loadShield(ctx, st) {
+async function refreshShield(ctx, st) {
   if (st.loading) return;
   st.loading = true;
-  st.error = null;
-  ctx.refresh();
   try {
-    st.data = await ctx.fetch('/v15/shield/status');
-    st.drafts = {
-      raid: clone(st.data.config?.raid ?? {}),
-      antinuke: clone(st.data.config?.antinuke ?? {}),
-      rolePersist: clone(st.data.rolePersist ?? {}),
-    };
+    const [shield, protection] = await Promise.all([
+      ctx.fetch('/v15/shield'),
+      ctx.fetch('/v15/protection'),
+    ]);
+    st.shield = shield;
+    st.protection = protection;
     st.loaded = true;
+    st.error = null;
   } catch (error) {
     st.error = error.message;
   } finally {
@@ -435,226 +545,359 @@ async function loadShield(ctx, st) {
   }
 }
 
-async function runShield(ctx, st, key, action, message) {
+async function shieldAction(ctx, st, work, done) {
   if (st.busy) return;
-  st.busy = key;
+  st.busy = true;
   ctx.refresh();
   try {
-    await action();
-    await loadShield(ctx, st);
-    if (message) ctx.toast(message, 'success');
+    await work();
+    if (done) ctx.toast(done, 'success');
+    st.loaded = false;
+    await refreshShield(ctx, st);
   } catch (error) {
     ctx.toast(error.message, 'error');
   } finally {
-    st.busy = null;
+    st.busy = false;
     ctx.refresh();
   }
 }
 
-function incidentPanel(title, entries) {
-  const list = rows(entries).slice(0, 10);
-  return group(title, null, list.length
-    ? dataTable(['When', 'Action', 'Summary'], list.map((entry) => [when(entry.at), badge(entry.action, 'warning'), textOr(entry.summary)]))
-    : h('p', { class: 'field-hint' }, 'No incidents recorded.'));
+function raidDraft(st, config) {
+  return (st.drafts.raid ??= { ...config });
 }
 
-function raidView(ctx, st, data) {
-  const config = st.drafts.raid;
-  const status = data.status?.raid ?? {};
-  const channels = channelOptions(ctx.data);
-  const busy = ctx.readOnly || Boolean(st.busy);
-  return [
-    factsByName([
-      ['Joins in window', status.joinsInWindow ?? 0], ['New accounts', status.newAccountsInWindow ?? 0],
-      ['Lockdown', status.lockdown?.active ? 'Active' : 'Off'], ['Incidents (24h)', data.status?.incidents?.last24h ?? 0],
-    ]),
-    group('Raid Shield', 'Watches joins and acts when too many arrive at once.',
-      toggleBox('Raid Shield on', config.enabled, (value) => { config.enabled = value; }),
-      numberBox('Joins before it acts', config.joinThreshold, (value) => { config.joinThreshold = value; }, { min: 2, max: 200 }),
-      numberBox('Counting window', config.windowSec, (value) => { config.windowSec = value; }, { hint: 'Seconds.', min: 3, max: 600 }),
-      numberBox('Minimum account age', config.minAccountAgeHours, (value) => { config.minAccountAgeHours = value; }, { hint: 'Hours. 0 counts every account.', min: 0, max: 720 }),
-      selectBox('Action', config.action, RAID_ACTIONS, (value) => { config.action = value; }),
-      selectBox('Log channel', config.logChannelId, channels, (value) => { config.logChannelId = value; }, { none: 'Use the server log' }),
-      numberBox('Lift the action after', config.autoLiftMinutes, (value) => { config.autoLiftMinutes = value; }, { hint: 'Minutes.', min: 1, max: 1_440 }),
-      h('div', { class: 'action-row' }, button('Save Raid Shield', {
-        kind: 'secondary', icon: 'check', disabled: busy,
-        onclick: () => runShield(ctx, st, 'save-raid', () => ctx.put('/v15/shield/config', { raid: st.drafts.raid }), 'Raid Shield saved.'),
+function antinukeDraft(st, config) {
+  return (st.drafts.antinuke ??= { ...config, trustedUserIds: arr(config.trustedUserIds) });
+}
+
+function raidTab(ctx, st, shield) {
+  const config = shield.config?.raid ?? {};
+  const status = shield.status?.raid ?? {};
+  const draft = raidDraft(st, config);
+  const lockdown = status.lockdown ?? {};
+  const incidents = arr(shield.incidents).filter((entry) => entry.type === 'raid').slice(0, 8);
+
+  const save = () => shieldAction(ctx, st,
+    () => ctx.patch('/v15/shield', { raid: { ...draft } }),
+    'Raid shield saved.');
+
+  return h('div', { style: S.grid },
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Raid shield'),
+        h('p', { class: 'group-intro' }, 'Counts joins inside a fixed window. When the window fills, the chosen action runs once.')),
+      h('div', { class: 'group-body' },
+        h('label', { class: 'field' },
+          h('div', { class: 'field-text' },
+            h('span', { class: 'field-label' }, 'Raid shield'),
+            h('p', { class: 'field-hint' }, 'Off by default. Counters start from zero when it is switched on.')),
+          h('div', { class: 'field-control' }, h('input', {
+            type: 'checkbox', role: 'switch', class: 'switch', checked: Boolean(draft.enabled), disabled: ctx.readOnly,
+            onchange: (event) => { draft.enabled = event.target.checked; },
+          }))),
+        numberInput('Joins in the window', 'How many joins make a raid.', draft.joinThreshold,
+          { min: 2, max: 200, onChange: (value) => { draft.joinThreshold = value; } }),
+        numberInput('Window', 'Seconds the joins are counted over.', draft.windowSec,
+          { min: 3, max: 600, unit: 's', onChange: (value) => { draft.windowSec = value; } }),
+        numberInput('New account age', 'Accounts younger than this count as new. 0 turns the check off.', draft.minAccountAgeHours,
+          { min: 0, max: 720, unit: 'h', onChange: (value) => { draft.minAccountAgeHours = value; } }),
+        dropdown('Action', 'What happens when the limit is reached.', draft.action,
+          RAID_ACTIONS.map(([value, label]) => ({ value, label })), { none: null, onChange: (value) => { draft.action = value; } }),
+        dropdown('Log channel', 'Where the shield reports what it did.', draft.logChannelId,
+          channelList(ctx), { none: 'Not set', onChange: (value) => { draft.logChannelId = value; } }),
+        numberInput('Lockdown lasts', 'Minutes a raid lockdown lifts itself after.', draft.autoLiftMinutes,
+          { min: 1, max: 1_440, unit: 'min', onChange: (value) => { draft.autoLiftMinutes = value; } }),
+        h('div', { class: 'action-row' },
+          button('Save raid shield', { kind: 'primary', icon: 'check', disabled: ctx.readOnly || st.busy, onclick: save })))),
+    h('div', { style: S.stack },
+      h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Right now')),
+        h('div', { class: 'group-body' },
+          h('dl', { class: 'facts' },
+            h('div', null, h('dt', null, 'Joins in window'), h('dd', null, number(status.joinsInWindow ?? 0))),
+            h('div', null, h('dt', null, 'New accounts'), h('dd', null, number(status.newAccountsInWindow ?? 0))),
+            h('div', null, h('dt', null, 'Incidents today'), h('dd', null, number(shield.status?.incidents?.last24h ?? 0)))),
+          lockdown.active
+            ? h('div', { style: { marginTop: '12px' } },
+              alert('warning', 'lock', `Lockdown is on for ${number(lockdown.channelCount ?? 0)} channels.`,
+                lockdown.expiresAt ? h('p', { class: 'field-hint' }, 'Lifts ', when(lockdown.expiresAt)) : null),
+              h('div', { class: 'action-row' }, button('Lift lockdown now', {
+                kind: 'secondary', icon: 'lock-open', disabled: ctx.readOnly || st.busy,
+                onclick: () => shieldAction(ctx, st, () => ctx.post('/v15/shield/lift', {}), 'Raid measures lifted.'),
+              })))
+            : h('div', { class: 'action-row' },
+              button('Lock the server', {
+                kind: 'secondary', icon: 'lock', disabled: ctx.readOnly || st.busy,
+                onclick: () => shieldAction(ctx, st, () => ctx.post('/v15/shield/lockdown', { minutes: int(draft.autoLiftMinutes, 15) }),
+                  'Server locked. The exact overwrites are saved.'),
+              }),
+              h('p', { class: 'field-hint' }, 'Denies Send Messages for @everyone and remembers the exact previous state.')))),
+      h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Recent incidents')),
+        h('div', { class: 'group-body' },
+          incidents.length === 0
+            ? h('p', { class: 'empty' }, 'No raid incidents recorded.')
+            : h('div', null, incidents.map((entry) => h('div', { style: S.item },
+              h('p', { style: { margin: '0' } }, h('strong', null, text(entry.action, 'alert')), ' · ', when(entry.at)),
+              h('p', { style: S.muted }, text(entry.summary, 'No summary.')))))))));
+}
+
+function antinukeTab(ctx, st, shield) {
+  const config = shield.config?.antinuke ?? {};
+  const status = shield.status?.antinuke ?? {};
+  const draft = antinukeDraft(st, config);
+  const incidents = arr(shield.incidents).filter((entry) => entry.type === 'antinuke').slice(0, 8);
+  const roles = roleList(ctx);
+
+  const save = () => shieldAction(ctx, st,
+    () => ctx.patch('/v15/shield', {
+      antinuke: {
+        ...draft,
+        trustedRoleIds: arr(draft.trustedRoleIds),
+        trustedUserIds: String(draft.trustedUsersText ?? arr(draft.trustedUserIds).join(' '))
+          .split(/[\s,]+/).map((id) => id.trim()).filter((id) => /^\d{17,20}$/.test(id)).slice(0, 50),
+      },
+    }),
+    'Anti-nuke saved.');
+
+  return h('div', { style: S.grid },
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Anti-nuke'),
+        h('p', { class: 'group-intro' }, 'Counts destructive actions per moderator inside a window. The owner, bots and trusted roles are never counted.')),
+      h('div', { class: 'group-body' },
+        h('label', { class: 'field' },
+          h('div', { class: 'field-text' },
+            h('span', { class: 'field-label' }, 'Destructive burst guard'),
+            h('p', { class: 'field-hint' }, 'Off by default.'),
+          ),
+          h('div', { class: 'field-control' }, h('input', {
+            type: 'checkbox', role: 'switch', class: 'switch', checked: Boolean(draft.enabled), disabled: ctx.readOnly,
+            onchange: (event) => { draft.enabled = event.target.checked; },
+          }))),
+        numberInput('Channel deletes', 'Deletes by one moderator before it triggers.', draft.maxChannelDeletes,
+          { min: 1, max: 50, onChange: (value) => { draft.maxChannelDeletes = value; } }),
+        numberInput('Role deletes', 'Role deletes by one moderator before it triggers.', draft.maxRoleDeletes,
+          { min: 1, max: 50, onChange: (value) => { draft.maxRoleDeletes = value; } }),
+        numberInput('Bans and kicks', 'Bans and kicks by one moderator before it triggers.', draft.maxBans,
+          { min: 1, max: 50, onChange: (value) => { draft.maxBans = value; } }),
+        numberInput('Window', 'Seconds the actions are counted over.', draft.windowSec,
+          { min: 5, max: 600, unit: 's', onChange: (value) => { draft.windowSec = value; } }),
+        dropdown('Action', 'What happens when a limit is reached.', draft.action,
+          ANTINUKE_ACTIONS.map(([value, label]) => ({ value, label })), { none: null, onChange: (value) => { draft.action = value; } }),
+        dropdown('Log channel', 'Where the guard reports what it did.', draft.logChannelId,
+          channelList(ctx), { none: 'Not set', onChange: (value) => { draft.logChannelId = value; } }),
+        idListEditor('Trusted roles', 'Members with one of these roles are never counted.', draft.trustedRoleIds, roles, {
+          disabled: ctx.readOnly, onChange: (ids) => { draft.trustedRoleIds = ids; ctx.refresh(); },
+        }),
+        textInput('Trusted member IDs', 'Counted as never dangerous. Separate IDs with a space or a comma.',
+          draft.trustedUsersText ?? arr(draft.trustedUserIds).join(' '), {
+            mono: true, maxlength: 900,
+            onChange: (value) => { draft.trustedUsersText = value; },
+          }),
+        h('div', { class: 'action-row' },
+          button('Save anti-nuke', { kind: 'primary', icon: 'check', disabled: ctx.readOnly || st.busy, onclick: save })))),
+    h('div', { style: S.stack },
+      h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Counting now')),
+        h('div', { class: 'group-body' },
+          h('dl', { class: 'facts' },
+            h('div', null, h('dt', null, 'Channel deletes'), h('dd', null, `${number(status.counts?.channel_delete ?? 0)} / ${number(draft.maxChannelDeletes ?? 0)}`)),
+            h('div', null, h('dt', null, 'Role deletes'), h('dd', null, `${number(status.counts?.role_delete ?? 0)} / ${number(draft.maxRoleDeletes ?? 0)}`)),
+            h('div', null, h('dt', null, 'Bans and kicks'), h('dd', null, `${number(status.counts?.member_ban ?? 0)} / ${number(draft.maxBans ?? 0)}`))))),
+      h('section', { class: 'group' },
+        h('header', { class: 'group-head' }, h('h2', { class: 'group-title pixel' }, 'Recent incidents')),
+        h('div', { class: 'group-body' },
+          incidents.length === 0
+            ? h('p', { class: 'empty' }, 'No anti-nuke incidents recorded.')
+            : h('div', null, incidents.map((entry) => h('div', { style: S.item },
+              h('p', { style: { margin: '0' } }, h('strong', null, text(entry.action, 'alert')), ' · ', when(entry.at)),
+              h('p', { style: S.muted }, text(entry.summary, 'No summary.')))))))));
+}
+
+function snapshotsTab(ctx, st, shield) {
+  const snapshots = arr(shield.snapshots);
+  const diff = st.diff;
+
+  return h('div', { style: S.stack },
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Capture a snapshot'),
+        h('p', { class: 'group-intro' }, 'Stores every role, category, channel and permission overwrite as plain JSON, so a later diff needs no cache.')),
+      h('div', { class: 'group-body' },
+        h('div', { style: S.row },
+          h('input', {
+            class: 'input', type: 'text', placeholder: 'Name this snapshot (optional)', maxlength: 80,
+            value: st.snapshotName, oninput: (event) => { st.snapshotName = event.target.value; },
+          }),
+          button('Capture', {
+            kind: 'primary', icon: 'plus', disabled: ctx.readOnly || st.busy,
+            onclick: () => shieldAction(ctx, st,
+              () => ctx.post('/v15/shield/snapshots', { name: st.snapshotName.trim() }).then(() => { st.snapshotName = ''; }),
+              'Structure snapshot captured.'),
+          })))),
+    st.restorePlan && alert('info', 'activity', 'Restore preview ready.',
+      h('p', { class: 'field-hint' },
+        `${number(st.restorePlan.plan?.roles?.create?.length ?? 0)} roles to create, `,
+        `${number(st.restorePlan.plan?.channels?.create?.length ?? 0)} channels to create, `,
+        `${number(st.restorePlan.plan?.roles?.skipped?.length ?? 0) + number(st.restorePlan.plan?.channels?.skipped?.length ?? 0)} skipped.`),
+      h('div', { class: 'action-row' }, button('Restore now', {
+        kind: 'secondary', icon: 'rotate-ccw', disabled: ctx.readOnly || st.busy,
+        onclick: () => shieldAction(ctx, st,
+          () => ctx.post(`/v15/shield/snapshots/${st.restorePlan.snapshotId}/restore`, { dryRun: false, confirm: true })
+            .then(() => { st.restorePlan = null; }),
+          'Missing roles and channels restored.'),
       }))),
-    incidentPanel('Recent raid incidents', rows(data.incidents).filter((entry) => entry.type === 'raid')),
-  ];
+    diff && h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, `Diff against "${text(diff.name, 'snapshot')}"`),
+        h('p', { class: 'group-intro' }, diff.hasChanges ? 'Anything created, renamed or changed since the capture is listed below.' : 'Nothing changed since this snapshot.')),
+      h('div', { class: 'group-body' },
+        h('dl', { class: 'facts' },
+          h('div', null, h('dt', null, 'Missing roles'), h('dd', null, number(arr(diff.missingRoles).length))),
+          h('div', null, h('dt', null, 'Changed roles'), h('dd', null, number(arr(diff.changedRoles).length))),
+          h('div', null, h('dt', null, 'Missing channels'), h('dd', null, number(arr(diff.missingChannels).length))),
+          h('div', null, h('dt', null, 'Changed channels'), h('dd', null, number(arr(diff.changedChannels).length)))),
+        arr(diff.missingChannels).length > 0 && h('ul', { style: S.chips },
+          arr(diff.missingChannels).map((channel) => h('li', { class: 'chip' }, text(channel.name, channel.id)))),
+        h('div', { class: 'action-row' }, button('Close', { kind: 'ghost', small: true, onclick: () => { st.diff = null; ctx.refresh(); } })))),
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Saved snapshots'),
+        h('p', { class: 'group-intro' }, 'A restore only creates what is missing and updates what changed. Nothing is deleted.')),
+      h('div', { class: 'group-body' },
+        snapshots.length === 0
+          ? h('p', { class: 'empty' }, 'No snapshots yet.')
+          : h('div', null, snapshots.map((snapshot) => h('div', { style: S.item },
+            h('div', { style: S.between },
+              h('div', null,
+                h('p', { style: { margin: '0' } }, h('strong', null, text(snapshot.name, `Snapshot #${snapshot.id}`))),
+                h('p', { style: S.muted },
+                  `${number(snapshot.counts?.roles ?? 0)} roles · ${number(snapshot.counts?.categories ?? 0)} categories · `,
+                  `${number(snapshot.counts?.channels ?? 0)} channels · captured `, when(snapshot.createdAt))),
+              h('div', { style: S.row },
+                button('Diff', {
+                  kind: 'ghost', small: true, icon: 'history',
+                  onclick: async () => {
+                    try {
+                      const result = await ctx.fetch(`/v15/shield/snapshots/${snapshot.id}/diff`);
+                      st.diff = result.diff ?? null;
+                      ctx.refresh();
+                    } catch (error) {
+                      ctx.toast(error.message, 'error');
+                    }
+                  },
+                }),
+                button('Preview restore', {
+                  kind: 'secondary', small: true, icon: 'eye', disabled: ctx.readOnly || st.busy,
+                  onclick: () => shieldAction(ctx, st,
+                    () => ctx.post(`/v15/shield/snapshots/${snapshot.id}/restore`, { dryRun: true })
+                      .then((result) => { st.restorePlan = result.result ?? null; })),
+                }),
+                button('Delete', {
+                  kind: 'ghost', small: true, icon: 'trash-2', disabled: ctx.readOnly || st.busy,
+                  onclick: () => shieldAction(ctx, st,
+                    () => ctx.del(`/v15/shield/snapshots/${snapshot.id}`),
+                    'Snapshot deleted.'),
+                })))))))));
 }
 
-function antinukeView(ctx, st, data) {
-  const config = st.drafts.antinuke;
-  const counts = data.status?.antinuke?.counts ?? {};
-  const channels = channelOptions(ctx.data);
-  const busy = ctx.readOnly || Boolean(st.busy);
-  return [
-    factsByName([
-      ['Channel deletes', counts.channel_delete ?? 0], ['Role deletes', counts.role_delete ?? 0],
-      ['Bans', counts.member_ban ?? 0], ['Kicks', counts.member_kick ?? 0],
-    ]),
-    group('Anti-Nuke', 'Watches a single member deleting channels, roles or members in a burst.',
-      toggleBox('Anti-Nuke on', config.enabled, (value) => { config.enabled = value; }),
-      numberBox('Channel deletes allowed', config.maxChannelDeletes, (value) => { config.maxChannelDeletes = value; }, { min: 1, max: 50 }),
-      numberBox('Role deletes allowed', config.maxRoleDeletes, (value) => { config.maxRoleDeletes = value; }, { min: 1, max: 50 }),
-      numberBox('Bans allowed', config.maxBans, (value) => { config.maxBans = value; }, { min: 1, max: 50 }),
-      numberBox('Counting window', config.windowSec, (value) => { config.windowSec = value; }, { hint: 'Seconds.', min: 5, max: 600 }),
-      selectBox('Action', config.action, ANTINUKE_ACTIONS, (value) => { config.action = value; }),
-      rolesBox(ctx, 'Trusted roles', config.trustedRoleIds, (value) => { config.trustedRoleIds = value; }, 'Members with these roles are never treated as a nuke.'),
-      selectBox('Log channel', config.logChannelId, channels, (value) => { config.logChannelId = value; }, { none: 'Use the server log' }),
-      h('div', { class: 'action-row' }, button('Save Anti-Nuke', {
-        kind: 'secondary', icon: 'check', disabled: busy,
-        onclick: () => runShield(ctx, st, 'save-antinuke', () => ctx.put('/v15/shield/config', { antinuke: st.drafts.antinuke }), 'Anti-Nuke saved.'),
-      }))),
-    incidentPanel('Recent anti-nuke incidents', rows(data.incidents).filter((entry) => entry.type === 'antinuke')),
-  ];
-}
+function protectionTab(ctx, st, protection) {
+  const config = protection.rolePersist ?? {};
+  const draft = (st.drafts.persist ??= { ...config, ignoredRoleIds: arr(config.ignoredRoleIds) });
+  const persisted = arr(protection.persisted?.items);
+  const lockdowns = arr(protection.lockdowns);
+  const roles = roleList(ctx);
 
-function diffPanel(diff) {
-  if (!diff) return null;
-  const line = (label, entries, describe) => (entries.length
-    ? h('div', { class: 'field field-stacked' }, h('p', { class: 'field-label' }, `${label} (${entries.length})`),
-      entries.slice(0, 10).map((entry) => h('p', { class: 'field-hint' }, describe(entry))))
-    : null);
-  return group(`Differences · ${textOr(diff.name, `Snapshot #${diff.snapshotId}`)}`, 'The server now compared with the saved snapshot.',
-    diff.hasChanges
-      ? alert('warn', 'triangle-alert', 'The server no longer matches this snapshot.')
-      : alert('success', 'shield-check', 'No differences found. The server matches this snapshot.'),
-    line('Missing roles', rows(diff.missingRoles), (entry) => textOr(entry.name)),
-    line('Changed roles', rows(diff.changedRoles), (entry) => `${textOr(entry.name)} · ${rows(entry.changes).map((change) => change.field).join(', ') || 'changed'}`),
-    line('Missing channels', rows(diff.missingChannels), (entry) => `${textOr(entry.typeName, 'Channel')} · ${textOr(entry.name)}`),
-    line('Changed channels', rows(diff.changedChannels), (entry) => `${textOr(entry.name)} · ${rows(entry.changes).map((change) => change.field).join(', ') || 'changed'}`),
-    line('Extra channels', rows(diff.extraChannels), (entry) => `${textOr(entry.typeName, 'Channel')} · ${textOr(entry.name)}`));
-}
+  const save = () => shieldAction(ctx, st,
+    () => ctx.patch('/v15/protection', {
+      enabled: Boolean(draft.enabled),
+      restoreOnRejoin: draft.restoreOnRejoin !== false,
+      maxAgeDays: clamp(int(draft.maxAgeDays), 0, 365),
+      ignoredRoleIds: arr(draft.ignoredRoleIds),
+    }),
+    'Role persistence saved.');
 
-function restorePanel(result) {
-  if (!result) return null;
-  const summary = result.summary ?? {};
-  const applied = result.applied ?? {};
-  const failures = rows(applied.failures);
-  return group(result.dryRun ? 'Dry run result' : 'Restore result', `${textOr(result.name, 'Snapshot')} · ${result.dryRun ? 'nothing was changed' : 'changes were applied'}`,
-    factsByName([
-      ['Roles to create', summary.rolesToCreate ?? 0], ['Roles to update', summary.rolesToUpdate ?? 0],
-      ['Channels to create', (summary.categoriesToCreate ?? 0) + (summary.channelsToCreate ?? 0)],
-      ['Channels to update', summary.channelsToUpdate ?? 0], ['Skipped', summary.skipped ?? 0],
-    ]),
-    result.dryRun
-      ? alert('info', 'info', 'This was a dry run. Nothing in the server was changed.')
-      : factsByName([
-        ['Roles created', rows(applied.createdRoles).length], ['Roles updated', rows(applied.updatedRoles).length],
-        ['Channels created', rows(applied.createdChannels).length], ['Channels updated', rows(applied.updatedChannels).length],
-      ]),
-    failures.length
-      ? alert('error', 'triangle-alert', failures.map((failure) => h('p', { class: 'field-hint' }, `${textOr(failure.name, 'Item')}: ${textOr(failure.error, 'Unknown error')}`)))
-      : null);
-}
-
-function snapshotsView(ctx, st, data) {
-  const snapshots = rows(data.snapshots);
-  const busy = ctx.readOnly || Boolean(st.busy);
-
-  const showDiff = async (snapshot) => {
-    if (st.busy) return;
-    st.busy = `diff-${snapshot.id}`;
-    ctx.refresh();
-    try {
-      st.diff = (await ctx.fetch(`/v15/shield/snapshots/${snapshot.id}/diff`)).diff;
-      st.restore = null;
-    } catch (error) {
-      ctx.toast(error.message, 'error');
-    } finally {
-      st.busy = null;
-      ctx.refresh();
-    }
-  };
-
-  const restore = (snapshot, dryRun) => {
-    if (!dryRun && !confirm(`Restore “${snapshot.name}”? Missing roles and channels are recreated and changed ones updated. Nothing is deleted.`)) return;
-    runShield(ctx, st, `restore-${snapshot.id}`, async () => {
-      st.restore = (await ctx.post(`/v15/shield/snapshots/${snapshot.id}/restore`, { dryRun })).result;
-      st.diff = null;
-    }, dryRun ? 'Dry run ready. Nothing was changed.' : 'Structure restored.');
-  };
-
-  const remove = (snapshot) => {
-    if (!confirm(`Delete snapshot “${snapshot.name}”? This cannot be undone.`)) return;
-    runShield(ctx, st, `delete-${snapshot.id}`, async () => {
-      await ctx.del(`/v15/shield/snapshots/${snapshot.id}`);
-      if (String(st.diff?.snapshotId) === String(snapshot.id)) st.diff = null;
-      if (String(st.restore?.snapshotId) === String(snapshot.id)) st.restore = null;
-    }, 'Snapshot deleted.');
-  };
-
-  return [
-    group('Capture a snapshot', 'Saves role and channel names, positions and permissions as a restorable copy.',
-      textBox('Snapshot name', st.snapshotName, (value) => { st.snapshotName = value; }, { max: 80, placeholder: 'Before the rebuild' }),
-      h('div', { class: 'action-row' }, button('Capture snapshot', {
-        kind: 'primary', icon: 'plus', disabled: busy,
-        onclick: () => runShield(ctx, st, 'capture', async () => {
-          await ctx.post('/v15/shield/snapshots', { name: st.snapshotName.trim() || undefined });
-          st.snapshotName = '';
-          st.diff = null;
-          st.restore = null;
-        }, 'Snapshot captured.'),
-      }))),
-    snapshots.length
-      ? group('Snapshots', 'Diff compares the saved copy with the server now. Restore only creates and updates; it never deletes.',
-        dataTable(['Snapshot', 'Roles', 'Channels', 'Captured', ''], snapshots.map((snapshot) => [
-          textOr(snapshot.name, `Snapshot #${snapshot.id}`), number(snapshot.counts?.roles ?? 0),
-          number((snapshot.counts?.categories ?? 0) + (snapshot.counts?.channels ?? 0)), when(snapshot.createdAt),
+  return h('div', { style: S.grid },
+    h('section', { class: 'group' },
+      h('header', { class: 'group-head' },
+        h('h2', { class: 'group-title pixel' }, 'Role persistence'),
+        h('p', { class: 'group-intro' }, 'Saves the safe roles a member held, and gives them back when they return.')),
+      h('div', { class: 'group-body' },
+        h('label', { class: 'field' },
+          h('div', { class: 'field-text' },
+            h('span', { class: 'field-label' }, 'Remember roles'),
+            h('p', { class: 'field-hint' }, 'Only roles the bot may hand out are stored.'),
+          ),
+          h('div', { class: 'field-control' }, h('input', {
+            type: 'checkbox', role: 'switch', class: 'switch', checked: Boolean(draft.enabled), disabled: ctx.readOnly,
+            onchange: (event) => { draft.enabled = event.target.checked; },
+          }))),
+        h('label', { class: 'field' },
+          h('div', { class: 'field-text' },
+            h('span', { class: 'field-label' }, 'Give them back on rejoin'),
+            h('p', { class: 'field-hint' }, 'Restores the stored roles automatically when the member returns.'),
+          ),
+          h('div', { class: 'field-control' }, h('input', {
+            type: 'checkbox', role: 'switch', class: 'switch', checked: draft.restoreOnRejoin !== false, disabled: ctx.readOnly,
+            onchange: (event) => { draft.restoreOnRejoin = event.target.checked; },
+          }))),
+        numberInput('Keep for', 'Days a saved record stays usable. 0 keeps it forever.', draft.maxAgeDays,
+          { min: 0, max: 365, unit: 'days', onChange: (value) => { draft.maxAgeDays = value; } }),
+        idListEditor('Ignored roles', 'Roles that are never stored for this feature.', draft.ignoredRoleIds, roles, {
+          disabled: ctx.readOnly, onChange: (ids) => { draft.ignoredRoleIds = ids; ctx.refresh(); },
+        }),
+        h('div', { class: 'action-row' },
+          button('Save role persistence', { kind: 'primary', icon: 'check', disabled: ctx.readOnly || st.busy, onclick: save })))),
+    h('div', { style: S.stack },
+      h('section', { class: 'group' },
+        h('header', { class: 'group-head' },
+          h('h2', { class: 'group-title pixel' }, `Lockdowns (${lockdowns.length})`),
+          h('p', { class: 'group-intro' }, 'Each locked channel keeps its exact @everyone overwrite, so unlocking puts back what was there.')),
+        h('div', { class: 'group-body' },
           h('div', { class: 'action-row' },
-            button('Diff', { kind: 'secondary', small: true, icon: 'search', disabled: Boolean(st.busy), onclick: () => showDiff(snapshot) }),
-            button('Dry run', { kind: 'ghost', small: true, icon: 'play', disabled: busy, onclick: () => restore(snapshot, true) }),
-            button('Restore', { kind: 'ghost', small: true, icon: 'refresh-cw', disabled: busy, onclick: () => restore(snapshot, false) }),
-            button('', { kind: 'ghost', small: true, icon: 'trash-2', aria: `Delete snapshot ${snapshot.name}`, disabled: busy, onclick: () => remove(snapshot) })),
-        ])))
-      : empty('history', 'No snapshots yet. Capture one before a big change.'),
-    diffPanel(st.diff),
-    restorePanel(st.restore),
-  ];
-}
-
-function protectionView(ctx, st, data) {
-  const config = st.drafts.rolePersist;
-  const lockdowns = rows(data.lockdowns);
-  const busy = ctx.readOnly || Boolean(st.busy);
-  const lock = () => {
-    if (!confirm('Lock the server? @everyone loses Send Messages and similar permissions in every visible channel. The exact overwrites are saved and can be restored.')) return;
-    runShield(ctx, st, 'lock', () => ctx.post('/v15/protection/lockdowns/lock', { reason: st.lockReason.trim() || 'Dashboard lockdown' }), 'Server locked.');
-  };
-  const unlock = (channelId) => runShield(ctx, st, `unlock-${channelId ?? 'all'}`,
-    () => ctx.post('/v15/protection/lockdowns/unlock', channelId ? { channelId } : {}),
-    channelId ? 'Channel unlocked.' : 'All lockdowns lifted.');
-
-  return [
-    factsByName([
-      ['Persisted members', data.persistedCount ?? 0], ['Role persistence', data.rolePersist?.enabled ? 'On' : 'Off'],
-      ['Active lockdowns', lockdowns.length],
-    ]),
-    group('Role persistence', 'Stores a member roles when they leave, so the same roles come back on rejoin.',
-      toggleBox('Role persistence on', config.enabled, (value) => { config.enabled = value; }),
-      toggleBox('Restore roles on rejoin', config.restoreOnRejoin, (value) => { config.restoreOnRejoin = value; }),
-      numberBox('Keep saved roles for', config.maxAgeDays, (value) => { config.maxAgeDays = value; }, { hint: 'Days. 0 keeps them forever.', min: 0, max: 365 }),
-      rolesBox(ctx, 'Ignored roles', config.ignoredRoleIds, (value) => { config.ignoredRoleIds = value; }, 'These roles are never saved or restored.'),
-      h('div', { class: 'action-row' }, button('Save role persistence', {
-        kind: 'secondary', icon: 'check', disabled: busy,
-        onclick: () => runShield(ctx, st, 'save-rolepersist', () => ctx.put('/v15/protection/role-persist', st.drafts.rolePersist), 'Role persistence saved.'),
-      }))),
-    group('Active lockdowns', 'Exact @everyone overwrites are saved before a channel is locked, so unlocking puts them back.',
-      lockdowns.length
-        ? dataTable(['Channel', 'Mode', 'Reason', 'Started', ''], lockdowns.map((item) => [
-          item.channelName ? `#${item.channelName}` : h('span', { class: 'mono' }, textOr(item.channelId)),
-          badge(textOr(item.mode, 'lock'), item.restorable ? 'warning' : 'info'), textOr(item.reason, 'No reason'),
-          when(item.startedAt),
-          button('Unlock', { kind: 'ghost', small: true, icon: 'lock-open', disabled: busy, onclick: () => unlock(item.channelId) }),
-        ]))
-        : h('p', { class: 'field-hint' }, 'No active lockdowns.'),
-      textBox('Lockdown reason', st.lockReason, (value) => { st.lockReason = value; }, { max: 300, placeholder: 'Why is the server locking?' }),
-      h('div', { class: 'action-row' },
-        button('Lock the server', { kind: 'secondary', icon: 'lock', disabled: busy, onclick: lock }),
-        lockdowns.length > 0 && button('Unlock everything', { kind: 'primary', icon: 'lock-open', disabled: busy, onclick: () => unlock(null) }))),
-  ];
+            button('Lock the whole server', {
+              kind: 'secondary', icon: 'lock', disabled: ctx.readOnly || st.busy,
+              onclick: () => shieldAction(ctx, st, () => ctx.post('/v15/protection/lock', {}), 'Server locked.'),
+            }),
+            lockdowns.length > 0 && button('Unlock everything', {
+              kind: 'primary', icon: 'lock-open', disabled: ctx.readOnly || st.busy,
+              onclick: () => shieldAction(ctx, st, () => ctx.post('/v15/protection/unlock', {}), 'Previous permissions restored.'),
+            })),
+          lockdowns.length === 0
+            ? h('p', { class: 'empty' }, 'No channel is locked.')
+            : h('div', null, lockdowns.map((lockdown) => h('div', { style: S.item },
+              h('div', { style: S.between },
+                h('div', null,
+                  h('p', { style: { margin: '0' } }, h('strong', null, `#${text(lockdown.channelName, lockdown.channelId)}`)),
+                  h('p', { style: S.muted },
+                    `${text(lockdown.mode, 'lock')} · started `, when(lockdown.startedAt),
+                    lockdown.restorable ? '' : ' · saved by the raid shield')),
+                button('Unlock', {
+                  kind: 'ghost', small: true, icon: 'lock-open', disabled: ctx.readOnly || st.busy,
+                  onclick: () => shieldAction(ctx, st,
+                    () => ctx.post('/v15/protection/unlock', { channelId: lockdown.channelId }),
+                    'Channel unlocked.'),
+                }))))))),
+      h('section', { class: 'group' },
+        h('header', { class: 'group-head' },
+          h('h2', { class: 'group-title pixel' }, `Saved members (${number(protection.persisted?.total ?? persisted.length)})`)),
+        h('div', { class: 'group-body' },
+          persisted.length === 0
+            ? h('p', { class: 'empty' }, 'No roles saved yet.')
+            : h('div', null, persisted.map((entry) => h('div', { style: S.item },
+              h('div', { style: S.between },
+                h('div', null,
+                  h('p', { style: { margin: '0', ...S.mono } }, entry.userId),
+                  h('p', { style: S.muted },
+                    `${arr(entry.roleIds).length} roles · saved `, when(entry.updatedAt),
+                    entry.expired ? ' · expired' : '')),
+                button('Forget', {
+                  kind: 'ghost', small: true, icon: 'trash-2', disabled: ctx.readOnly || st.busy,
+                  onclick: () => shieldAction(ctx, st,
+                    () => ctx.del(`/v15/protection/persisted/${entry.userId}`),
+                    'Saved roles cleared.'),
+                })))))))));
 }
 
 export const shieldPage = {
@@ -662,20 +905,43 @@ export const shieldPage = {
   label: 'Melon Shield',
   icon: 'shield-alert',
   group: 'Safety',
-  intro: 'Raid detection, anti-nuke limits, restorable structure snapshots, role persistence and lockdowns.',
+  intro: 'Deterministic raid and anti-nuke guards, structure snapshots you can diff and restore, role persistence and exact lockdowns.',
   render(ctx) {
     const st = shieldState(ctx);
-    if (!st.loaded && !st.loading && !st.error) loadShield(ctx, st);
-    const { toolbar, blocked } = pageFrame('shield', SHIELD_TABS, st, ctx, loadShield, 'Melon Shield');
-    if (blocked) return blocked;
+    if (!st.loaded && !st.loading && !st.error) refreshShield(ctx, st);
 
-    const data = st.data ?? {};
-    let body;
-    if (st.tab === 'antinuke') body = antinukeView(ctx, st, data);
-    else if (st.tab === 'snapshots') body = snapshotsView(ctx, st, data);
-    else if (st.tab === 'protection') body = protectionView(ctx, st, data);
-    else body = raidView(ctx, st, data);
+    const shield = st.shield ?? { config: { raid: {}, antinuke: {} }, status: {}, snapshots: [], incidents: [] };
+    const protection = st.protection ?? { rolePersist: {}, persisted: { items: [] }, lockdowns: [] };
+    const tab = SHIELD_TABS.some((entry) => entry.key === st.tab) ? st.tab : 'raid';
 
-    return h('div', null, toolbar, st.error && alert('error', 'triangle-alert', st.error), body);
+    const panels = {
+      raid: () => raidTab(ctx, st, shield),
+      antinuke: () => antinukeTab(ctx, st, shield),
+      snapshots: () => snapshotsTab(ctx, st, shield),
+      protection: () => protectionTab(ctx, st, protection),
+    };
+
+    const status = shield.status?.raid ?? {};
+    const lockdown = status.lockdown ?? {};
+
+    return h('div', { class: 'v15-shield' },
+      st.error && alert('error', 'triangle-alert', st.error,
+        h('div', { class: 'action-row' }, button('Try again', {
+          kind: 'secondary', small: true, icon: 'refresh-cw',
+          onclick: () => refreshShield(ctx, st),
+        }))),
+      lockdown.active && alert('warning', 'lock',
+        `A lockdown is holding ${number(lockdown.channelCount ?? 0)} channels.`,
+        lockdown.expiresAt ? h('p', { class: 'field-hint' }, 'It lifts ', when(lockdown.expiresAt), '.') : null),
+      h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Melon Shield sections', style: S.tabs },
+        SHIELD_TABS.map((entry) => h('button', {
+          type: 'button', role: 'tab', class: 'tab', id: `shield-tab-${entry.key}`,
+          'aria-selected': String(entry.key === tab),
+          'aria-controls': `shield-panel-${entry.key}`,
+          tabindex: entry.key === tab ? '0' : '-1',
+          onclick: () => { st.tab = entry.key; ctx.refresh(); },
+        }, entry.label))),
+      h('div', { role: 'tabpanel', id: `shield-panel-${tab}`, 'aria-labelledby': `shield-tab-${tab}` },
+        !st.loaded && st.loading ? h('p', { class: 'empty' }, 'Reading the shield state…') : panels[tab]()));
   },
 };

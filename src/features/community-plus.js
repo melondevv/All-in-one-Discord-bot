@@ -127,21 +127,28 @@ export function getBirthdayConfig(guildId) {
 }
 
 export function saveBirthdayConfig(guildId, patch = {}) {
+  // The dashboard posts the group it edits (`{ birthdays: { ... } }`), while commands, routes and
+  // tests pass the fields flat. `channel` and `role` are accepted as aliases of the IDs.
+  const input = patch?.birthdays && typeof patch.birthdays === 'object' && !Array.isArray(patch.birthdays)
+    ? patch.birthdays
+    : patch;
+  const channel = input?.channelId !== undefined ? input.channelId : input?.channel;
+  const role = input?.roleId !== undefined ? input.roleId : input?.role;
   const next = { ...getBirthdayConfig(guildId) };
 
-  if (patch.enabled !== undefined) next.enabled = Boolean(patch.enabled);
-  if (patch.channelId !== undefined) {
-    if (patch.channelId === null || patch.channelId === '') next.channelId = null;
-    else if (isSnowflake(String(patch.channelId))) next.channelId = String(patch.channelId);
+  if (input?.enabled !== undefined) next.enabled = Boolean(input.enabled);
+  if (channel !== undefined) {
+    if (channel === null || channel === '') next.channelId = null;
+    else if (isSnowflake(String(channel))) next.channelId = String(channel);
     else throw new UserError('Pick the text channel the bot should post birthdays in.');
   }
-  if (patch.roleId !== undefined) {
-    if (patch.roleId === null || patch.roleId === '') next.roleId = null;
-    else if (isSnowflake(String(patch.roleId))) next.roleId = String(patch.roleId);
+  if (role !== undefined) {
+    if (role === null || role === '') next.roleId = null;
+    else if (isSnowflake(String(role))) next.roleId = String(role);
     else throw new UserError('That is not a role I can hand out.');
   }
-  if (patch.message !== undefined) {
-    const message = String(patch.message ?? '').trim();
+  if (input?.message !== undefined) {
+    const message = String(input.message ?? '').trim();
     if (!message) throw new UserError('The birthday message needs some text, and {user} is the mention.');
     next.message = truncate(message, 1000);
   }
@@ -229,8 +236,16 @@ function nextOccurrence(row, now) {
   return null;
 }
 
-// Sorted by how soon it happens, so the first rows are the interesting ones.
+// Sorted by how soon it happens, so the first rows are the interesting ones. `days` also accepts
+// `{ days, now }`, and a Date as the second argument means "count from this moment".
 export function getUpcomingBirthdays(guildId, days = 30, now = new Date()) {
+  if (days instanceof Date) {
+    now = days;
+    days = 30;
+  } else if (days && typeof days === 'object') {
+    now = days.now ?? now;
+    days = days.days ?? 30;
+  }
   const span = Math.max(1, Math.min(366, Number.parseInt(days, 10) || 30));
   const rows = sql('SELECT user_id, month, day, timezone FROM birthdays WHERE guild_id = ?').all(guildId);
   const out = [];
@@ -322,13 +337,13 @@ async function clearBirthdayRole(guild, role, keep) {
 
 // Posts every birthday that falls on today's date in the member's own timezone. Safe to call as
 // often as you like: the kv and announced_year guards make repeat calls do nothing.
-export async function checkTodayBirthdays(guild, now = new Date()) {
+async function checkGuildBirthdays(guild, now = new Date()) {
   if (!guild?.id) return [];
   const config = getBirthdayConfig(guild.id);
   if (!config.enabled || !config.channelId) return [];
 
-  const channel = guild.channels.cache.get(config.channelId)
-    ?? await guild.channels.fetch(config.channelId).catch(() => null);
+  const channel = guild.channels?.cache?.get?.(config.channelId)
+    ?? await guild.channels?.fetch?.(config.channelId)?.catch?.(() => null);
   if (!channel?.isTextBased?.()) return [];
 
   const rows = sql('SELECT user_id, month, day, timezone, announced_year FROM birthdays WHERE guild_id = ?')
@@ -356,7 +371,8 @@ export async function checkTodayBirthdays(guild, now = new Date()) {
   }
 
   if (config.roleId) {
-    const role = guild.roles.cache.get(config.roleId) ?? await guild.roles.fetch(config.roleId).catch(() => null);
+    const role = guild.roles?.cache?.get?.(config.roleId)
+      ?? await guild.roles?.fetch?.(config.roleId)?.catch?.(() => null);
     if (!role) {
       console.warn(`[community-plus] Birthday role ${config.roleId} is gone in guild ${guild.id}.`);
     } else {
@@ -370,6 +386,16 @@ export async function checkTodayBirthdays(guild, now = new Date()) {
   }
 
   return announced;
+}
+
+// Accepts one guild, or a client (then every guild it is in), so callers and tests can use either.
+export async function checkTodayBirthdays(target, now = new Date()) {
+  if (target?.guilds?.cache?.values) {
+    const announced = [];
+    for (const guild of target.guilds.cache.values()) announced.push(...await checkGuildBirthdays(guild, now));
+    return announced;
+  }
+  return checkGuildBirthdays(target, now);
 }
 
 // ---- Deterministic badges ---------------------------------------------------------------------
@@ -452,7 +478,9 @@ export function awardBadge(guildId, userId, badgeId, meta = {}) {
 
   const awardedBy = isSnowflake(String(meta.awardedBy ?? '')) ? String(meta.awardedBy) : null;
   const reason = meta.reason ? truncate(String(meta.reason).trim(), 200) : null;
-  const expiresAt = Number.isFinite(Number(meta.expiresAt)) && Number(meta.expiresAt) > 0
+  // A later award without an expiry must not wipe the expiry an earlier award set.
+  const expiresProvided = meta.expiresAt !== undefined && meta.expiresAt !== null;
+  const expiresAt = expiresProvided && Number.isFinite(Number(meta.expiresAt)) && Number(meta.expiresAt) > 0
     ? Number(meta.expiresAt)
     : null;
   const now = Date.now();
@@ -461,9 +489,10 @@ export function awardBadge(guildId, userId, badgeId, meta = {}) {
     .get(guildId, userId, badge.id);
   if (existing) {
     sql(`UPDATE user_badges
-         SET awarded_by = COALESCE(?, awarded_by), reason = COALESCE(?, reason), expires_at = ?
+         SET awarded_by = COALESCE(?, awarded_by), reason = COALESCE(?, reason),
+             expires_at = CASE WHEN ? = 1 THEN ? ELSE expires_at END
          WHERE guild_id = ? AND user_id = ? AND badge = ?`)
-      .run(awardedBy, reason, expiresAt, guildId, userId, badge.id);
+      .run(awardedBy, reason, expiresProvided ? 1 : 0, expiresAt, guildId, userId, badge.id);
     return false;
   }
 
@@ -505,7 +534,7 @@ export function listUserBadges(guildId, userId, { includeExpired = false, now = 
 export function badgeProgress(guildId, userId) {
   const xp = Number(sql('SELECT xp FROM levels WHERE guild_id = ? AND user_id = ?').get(guildId, userId)?.xp ?? 0);
   const minutes = Number(sql('SELECT minutes FROM voice_time WHERE guild_id = ? AND user_id = ?').get(guildId, userId)?.minutes ?? 0);
-  const invites = Number(sql('SELECT COUNT(*) AS count FROM invite_joins WHERE guild_id = ? AND inviter_id = ? AND fake = 0')
+  const invites = Number(sql('SELECT COUNT(*) AS count FROM invite_joins WHERE guild_id = ? AND inviter_id = ? AND fake = 0 AND left_at IS NULL')
     .get(guildId, userId).count ?? 0);
   return {
     level: levelInfo(xp).level,
@@ -560,8 +589,13 @@ function rowToForumConfig(row) {
   };
 }
 
-export function listForumConfigs(guildId) {
-  return sql('SELECT * FROM forum_support_configs WHERE guild_id = ?').all(guildId).map(rowToForumConfig);
+// Without a guild this lists every configured forum, newest first, which is what an overview or a
+// test wants; with one it returns that server's single row.
+export function listForumConfigs(guildId = null) {
+  const rows = guildId
+    ? sql('SELECT * FROM forum_support_configs WHERE guild_id = ? ORDER BY updated_at DESC').all(guildId)
+    : sql('SELECT * FROM forum_support_configs ORDER BY updated_at DESC LIMIT 200').all();
+  return rows.map(rowToForumConfig);
 }
 
 // Accepts camelCase or the raw column names, so a dashboard form can post either.
@@ -589,8 +623,10 @@ const optionalSnowflake = (value, label) => {
 };
 
 export function saveForumConfig(guildId, cfg = {}) {
+  // The dashboard posts `{ forum: { ... } }`; commands and tests post a flat object.
+  const input = cfg?.forum && typeof cfg.forum === 'object' && !Array.isArray(cfg.forum) ? cfg.forum : cfg;
   const existing = listForumConfigs(guildId)[0] ?? null;
-  const patch = forumPatch(cfg);
+  const patch = forumPatch(input);
   const next = existing
     ? { ...existing }
     : {
@@ -726,21 +762,32 @@ async function onThreadCreate(thread) {
   }
 }
 
+// When a message was created, from its snowflake. Discord's epoch is 2015-01-01.
+const messageTime = (id) => {
+  try {
+    return Number((BigInt(id) >> 22n) + 1_420_070_400_000n);
+  } catch {
+    return null;
+  }
+};
+
 // Locks and archives support threads that have had no message for the configured number of hours.
-// Activity comes from the cached last message, else from when the thread was opened.
 export async function sweepForumThreads(guild, now = Date.now()) {
   if (!guild?.id) return 0;
   const configs = listForumConfigs(guild.id).filter((config) => config.autoCloseHours > 0 && config.forumChannelId);
   if (!configs.length) return 0;
 
-  const active = await guild.channels.fetchActiveThreads().catch(() => null);
+  const active = await guild.channels?.fetchActiveThreads?.()?.catch?.(() => null);
   const threads = [...(active?.threads?.values?.() ?? [])];
   let closed = 0;
 
   for (const thread of threads) {
     const config = configs.find((entry) => entry.forumChannelId === thread.parentId);
     if (!config || thread.archived) continue;
-    const lastActivity = thread.lastMessage?.createdTimestamp ?? thread.createdTimestamp ?? now;
+    const lastActivity = thread.lastMessage?.createdTimestamp
+      ?? messageTime(thread.lastMessageId)
+      ?? thread.createdTimestamp
+      ?? now;
     if (now - lastActivity < config.autoCloseHours * HOUR_MS) continue;
 
     const t = theme(guild.id);

@@ -217,6 +217,7 @@ async function enforce(message, reason, rules) {
 async function check(message, countSpam) {
   if (!message.inGuild() || message.author?.bot || message.webhookId) return;
   const settings = getGuild(message.guildId);
+  if (settings.modules.honeypot && settings.honeypot.channel === message.channelId) return;
   if (!settings.modules.automod) return;
   // Scam links come from hacked accounts, staff included, so no one is exempt from this rule.
   if (settings.automod.scamLinks && hasScamLink(message.content ?? '')) return enforce(message, SCAM_REASON, settings.automod);

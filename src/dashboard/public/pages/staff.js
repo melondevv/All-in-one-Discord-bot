@@ -18,6 +18,7 @@ const PAGE_GROUPS = [
     pages: [
       { key: 'moderation', label: 'Moderation', icon: 'gavel' },
       { key: 'automod', label: 'Automod', icon: 'shield-alert' },
+      { key: 'honeypot', label: 'Honeypot trap', icon: 'shield-alert' },
       { key: 'logging', label: 'Logging', icon: 'scroll-text' },
     ],
   },

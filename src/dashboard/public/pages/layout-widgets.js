@@ -891,7 +891,7 @@ function widgetToolbar(ctx, st) {
       h('span', { style: { fontWeight: 600 } }, 'Homepage canvas'),
       dirty && h('span', { class: 'badge badge-warning' }, 'Unsaved')),
     h('div', { class: 'action-row' },
-      button('Add widget', { kind: 'secondary', icon: 'plus', disabled: st.layout.widgets.length >= 40, onclick: () => openLibrary(ctx, st) }),
+      button('Add widget', { kind: 'secondary', icon: 'plus', disabled: !st.layout || st.layout.widgets.length >= 40, onclick: () => openLibrary(ctx, st) }),
       button(st.saving ? 'Saving…' : 'Save layout', {
         kind: 'primary', icon: st.saving ? 'loader-circle' : 'check', disabled: st.saving || !dirty,
         onclick: () => saveLayout(ctx, st),
@@ -1028,6 +1028,7 @@ const DEFAULT_NAV = {
     { id: 'staff', kind: 'page', page: 'staff', label: 'Staff', icon: 'users', category: 'server', hidden: false },
     { id: 'moderation', kind: 'page', page: 'moderation', label: 'Moderation', icon: 'gavel', category: 'safety', hidden: false },
     { id: 'automod', kind: 'page', page: 'automod', label: 'Automod', icon: 'shield-alert', category: 'safety', hidden: false },
+    { id: 'honeypot', kind: 'page', page: 'honeypot', label: 'Honeypot trap', icon: 'shield-alert', category: 'safety', hidden: false },
     { id: 'logging', kind: 'page', page: 'logging', label: 'Logging', icon: 'scroll-text', category: 'safety', hidden: false },
     { id: 'welcome', kind: 'page', page: 'welcome', label: 'Welcome', icon: 'hand', category: 'community', hidden: false },
     { id: 'invites', kind: 'page', page: 'invites', label: 'Invites', icon: 'user-plus', category: 'community', hidden: false },
@@ -1456,9 +1457,9 @@ export const layoutBuilderPage = {
       collapsed: new Set(),
     });
 
-    if (!st.loaded && !st.loading) loadLayout(ctx, st);
-    if (!st.view && !st.dataLoading) loadData(ctx, st, { quiet: true });
-    if (ctx.isManager && !st.nav && !st.navLoading) loadNavigation(ctx, st);
+    if (!st.loaded && !st.loading && !st.error) loadLayout(ctx, st);
+    if (!st.view && !st.dataLoading && !st.dataError) loadData(ctx, st, { quiet: true });
+    if (ctx.isManager && !st.nav && !st.navLoading && !st.navError) loadNavigation(ctx, st);
 
     const tabLabel = (key) => TABS.find(([value]) => value === key)?.[1] ?? key;
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Layout sections', style: { margin: '0 0 4px' },
@@ -1515,7 +1516,7 @@ export function renderWidgetDashboard(ctx, { limit = 8, title = 'Homepage widget
     dataLoading: false,
   });
 
-  if (!st.loaded && !st.loading) {
+  if (!st.loaded && !st.loading && !st.error) {
     st.loading = true;
     const params = new URLSearchParams({ scope: ctx.isManager ? 'server' : 'personal' });
     ctx.fetch(`/platform/widgets/layout?${params}`)

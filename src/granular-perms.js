@@ -163,6 +163,7 @@ export const PAGE_PERMISSIONS = Object.freeze({
   audit: page(['audit.view']),
   moderation: page(['cases.view'], ['cases.edit', 'punishments.execute']),
   automod: page(),
+  honeypot: page(),
   logging: page(),
   welcome: page(),
   invites: page(),
