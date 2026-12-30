@@ -170,6 +170,7 @@ const SCOPE_DEFS = Object.freeze({
       { table: 'broadcast_jobs' },
       { table: 'broadcast_deliveries' },
       { table: 'broadcast_optouts' },
+      { table: 'channel_rename_history' },
     ],
   },
   monitoring: {

@@ -12,6 +12,7 @@ import { approvalRequestsPage, moderationCenterPage, punishmentPresetsPage } fro
 import { modtoolsPage } from '/pages/modtools.js';
 import { broadcastsPage } from '/pages/broadcasts.js';
 import { newyearPage } from '/pages/newyear.js';
+import { renamerPage } from '/pages/renamer.js';
 import { monitoringPage, statusPagesPage } from '/pages/monitoring.js';
 import { customizationStudioPage } from '/pages/customization-studio.js';
 import { layoutBuilderPage } from '/pages/layout-widgets.js';
@@ -1022,7 +1023,7 @@ const tempvoice = {
 };
 
 export const SECTIONS = [
-  overview, insightsPage, serverDoctorPage, appearance, modules, moduleStudioPage, auditPage, staffPage, granularPermsPage,
+  overview, insightsPage, serverDoctorPage, appearance, renamerPage, modules, moduleStudioPage, auditPage, staffPage, granularPermsPage,
   customizationStudioPage, layoutBuilderPage, responseEditorPage,
   moderation, modtoolsPage, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, honeypot, logging,
   membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage, broadcastsPage, newyearPage,

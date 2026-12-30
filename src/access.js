@@ -85,6 +85,7 @@ const ROUTE_PAGES = [
   [/^\/invites\/leaderboard$/, 'invites'],
   [/^\/cases$/, 'moderation'],
   [/^\/modtools(?:\/.*)?$/, 'modtools'],
+  [/^\/renamer(?:\/.*)?$/, 'renamer'],
   [/^\/broadcasts(?:\/.*)?$/, 'broadcasts'],
   [/^\/honeypot\/(?:setup|post)$/, 'honeypot'],
   ...EMBED_ROUTE_PATTERNS,

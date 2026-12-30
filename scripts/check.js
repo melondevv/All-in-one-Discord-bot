@@ -1993,6 +1993,73 @@ await test('mass DM broadcasts: audience filters, opt-outs, queue and cancel', a
   assert.equal(cancelled.skipped, second.total);
 });
 
+await test('bulk renamer: prompt, parser, ordered inventory and apply/undo', async () => {
+  const r = await import('../src/renamer.js');
+  const { ChannelType } = await import('discord.js');
+  assert.equal(r.checkChannelName('  New   Name @everyone  ').name, 'New Name');
+  assert.equal(r.checkChannelName('   ').ok, false);
+  assert.equal(r.checkChannelName('x'.repeat(101)).ok, false);
+  assert.equal(r.checkChannelName('x'.repeat(100)).ok, true);
+
+  const parsed = r.parseRenamePlan('```\n# friendly header\n123456789012345678 | 🎨・art\n234567890123456789 => 🎮・gaming\n- 345678901234567890: Support\n```');
+  assert.deepEqual(parsed.plan, {
+    '123456789012345678': '🎨・art',
+    '234567890123456789': '🎮・gaming',
+    '345678901234567890': 'Support',
+  });
+  assert.deepEqual(parsed.errors, []);
+  const json = r.parseRenamePlan('{"123456789012345678":"New Name"}');
+  assert.equal(json.plan['123456789012345678'], 'New Name');
+  assert.ok(r.parseRenamePlan('not a valid list').errors.length > 0);
+
+  const gid = '100000000000000960';
+  const mkChannel = (id, name, type, rawPosition, parentId = null) => ({
+    id, name, type, rawPosition, parentId,
+    setName: async (next) => { mkChannel.calls.push({ id, from: this?.name ?? name, to: next }); channelMap.get(id).name = next; },
+  });
+  r.applyChannelRenames; // silence unused warning in linters
+  const cat = mkChannel('100000000000000961', 'Info', ChannelType.GuildCategory, 0);
+  const text = mkChannel('100000000000000962', 'general', ChannelType.GuildText, 1, cat.id);
+  const voice = mkChannel('100000000000000963', 'Voice', ChannelType.GuildVoice, 2, cat.id);
+  const channelMap = new Map([[cat.id, cat], [text.id, text], [voice.id, voice]]);
+  mkChannel.calls = [];
+  const fakeGuild = {
+    id: gid,
+    name: 'Theme Test',
+    channels: { cache: channelMap },
+    members: { me: { permissions: { has: () => true } } },
+  };
+  const inventory = r.orderedChannels(fakeGuild);
+  assert.deepEqual(inventory.map((c) => c.id), [cat.id, text.id, voice.id]);
+  assert.equal(inventory[1].parentName, 'Info');
+  const prompt = r.buildRenamePrompt('Theme Test', inventory);
+  assert.match(prompt, /100000000000000961 \| Category \| Info/);
+  assert.match(prompt, /100000000000000962 \| Text in Info \| general/);
+
+  // Apply two renames, skip one unchanged, report one failure, then undo.
+  mkChannel.calls = [];
+  const result = await r.applyChannelRenames(fakeGuild, { id: 'admin', username: 'admin' }, [
+    { id: text.id, name: '🎨・general' },
+    { id: voice.id, name: 'Voice' },
+    { id: cat.id, name: '📁・info' },
+  ]);
+  assert.equal(result.applied, 2);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(channelMap.get(text.id).name, '🎨・general');
+  assert.equal(channelMap.get(cat.id).name, '📁・info');
+  assert.ok(result.historyId);
+  const history = r.listRenameHistory(gid);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].changes.length, 2);
+  const undone = await r.undoRenameHistory(fakeGuild, result.historyId, { id: 'admin', username: 'admin' });
+  assert.equal(undone.applied, 2);
+  assert.equal(channelMap.get(text.id).name, 'general');
+  assert.equal(channelMap.get(cat.id).name, 'Info');
+  assert.equal(r.listRenameHistory(gid)[0].undoneAt !== null, true);
+  assert.equal(r.checkChannelName('valid').ok, true);
+});
+
 closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 

@@ -120,6 +120,7 @@ export const NAV_PAGES = Object.freeze([
   { key: 'overview', label: 'Overview', icon: 'layout-dashboard', group: 'server' },
   { key: 'insights', label: 'Insights', icon: 'activity', group: 'server' },
   { key: 'appearance', label: 'Appearance', icon: 'palette', group: 'server' },
+  { key: 'renamer', label: 'Bulk Rename', icon: 'pencil', group: 'server' },
   { key: 'modules', label: 'Modules', icon: 'sliders-horizontal', group: 'server' },
   { key: 'audit', label: 'Audit log', icon: 'history', group: 'server' },
   { key: 'staff', label: 'Staff access', icon: 'shield-check', group: 'server' },

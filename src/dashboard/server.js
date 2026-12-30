@@ -51,6 +51,13 @@ import { postHoneypotWarning, setupHoneypotChannel } from '../features/honeypot.
 import { listApplications as listPartnershipApplications, publishPartnershipPanel } from '../partnerships.js';
 import { findInactiveMembers } from '../modtools.js';
 import {
+  applyChannelRenames,
+  buildRenamePrompt,
+  listRenameHistory,
+  orderedChannels,
+  undoRenameHistory,
+} from '../renamer.js';
+import {
   cancelBroadcastJob,
   createBroadcastJob,
   listBroadcastJobs,
@@ -1099,6 +1106,37 @@ export function startDashboard(client) {
     const result = await postHoneypotWarning(req.guild);
     recordAudit(req.guild.id, req.user, 'settings', `Posted honeypot warning embed in #${result.channel.name}`);
     res.json({ messageId: result.messageId, settings: result.settings });
+  });
+
+  // ---- Bulk channel renamer --------------------------------------------------------------------
+  const canManageChannels = (req) => Boolean(
+    req.isHubAuthenticated
+    || req.member?.id === req.guild?.ownerId
+    || req.member?.permissions?.has?.(P.ManageChannels),
+  );
+  api.get('/guilds/:guildId/renamer', (req, res) => {
+    const channels = orderedChannels(req.guild);
+    res.json({
+      channels,
+      prompt: buildRenamePrompt(req.guild.name, channels),
+      botCanRename: Boolean(req.guild.members?.me?.permissions?.has?.(P.ManageChannels)),
+      canRename: canManageChannels(req),
+      history: listRenameHistory(req.guild.id, 10),
+    });
+  });
+  api.post('/guilds/:guildId/renamer/apply', async (req, res) => {
+    if (!canManageChannels(req)) throw new UserError('You need the Manage Channels permission to rename channels.');
+    const actor = { id: req.user.id, username: req.user.username, name: req.user.name || req.user.username };
+    const result = await applyChannelRenames(req.guild, actor, req.body?.changes ?? []);
+    if (result.applied > 0) recordAudit(req.guild.id, req.user, 'settings', `Bulk renamed ${result.applied} channel${result.applied === 1 ? '' : 's'}`);
+    res.json({ ...result, history: listRenameHistory(req.guild.id, 10) });
+  });
+  api.post('/guilds/:guildId/renamer/undo/:id', async (req, res) => {
+    if (!canManageChannels(req)) throw new UserError('You need the Manage Channels permission to undo renames.');
+    const actor = { id: req.user.id, username: req.user.username, name: req.user.name || req.user.username };
+    const result = await undoRenameHistory(req.guild, req.params.id, actor);
+    recordAudit(req.guild.id, req.user, 'settings', `Undid a bulk rename (${result.applied} channel${result.applied === 1 ? '' : 's'} restored)`);
+    res.json({ ...result, history: listRenameHistory(req.guild.id, 10) });
   });
 
   // ---- Moderation tools ------------------------------------------------------------------------
