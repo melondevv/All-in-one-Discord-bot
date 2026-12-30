@@ -182,6 +182,7 @@ export const PAGE_PERMISSIONS = Object.freeze({
   minecraft: page(),
   music: page(),
   tickets: page(['tickets.view'], ['tickets.manage']),
+  partnerships: page(['tickets.view'], ['tickets.manage']),
   tempvoice: page(),
   stats: page(),
   games: page(),

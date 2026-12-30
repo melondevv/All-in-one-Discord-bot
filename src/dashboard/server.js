@@ -48,6 +48,7 @@ import { getCountingState } from '../features/counting.js';
 import { syncGuildCommands, validateCustomCommands } from '../features/customcommands.js';
 import { deleteTemplate, editSentEmbed, listSentEmbeds, listTemplates, saveTemplate, sendEmbed } from '../features/embeds.js';
 import { postHoneypotWarning, setupHoneypotChannel } from '../features/honeypot.js';
+import { listApplications as listPartnershipApplications, publishPartnershipPanel } from '../partnerships.js';
 import { inviteLeaderboard, syncGuildInvites } from '../features/invites.js';
 import { leaderboard, levelInfo } from '../features/leveling.js';
 import { publishMinecraftPanel } from '../features/minecraft.js';
@@ -1089,6 +1090,22 @@ export function startDashboard(client) {
     const result = await postHoneypotWarning(req.guild);
     recordAudit(req.guild.id, req.user, 'settings', `Posted honeypot warning embed in #${result.channel.name}`);
     res.json({ messageId: result.messageId, settings: result.settings });
+  });
+
+  // ---- Partnerships ----------------------------------------------------------------------------
+  api.post('/guilds/:guildId/partnerships/panel', async (req, res) => {
+    const result = await publishPartnershipPanel(req.guild, null);
+    recordAudit(req.guild.id, req.user, 'settings', `${result.updated ? 'Updated' : 'Posted'} the partnership panel in #${result.channel.name}`);
+    res.json({
+      updated: result.updated,
+      messageId: result.messageId,
+      channel: { id: result.channel.id, name: result.channel.name },
+      settings: result.settings,
+    });
+  });
+
+  api.get('/guilds/:guildId/partnerships/applications', (req, res) => {
+    res.json({ applications: listPartnershipApplications(req.guild.id, 100) });
   });
 
   // ---- Bot-wide settings (owners only) --------------------------------------------------------

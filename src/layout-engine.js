@@ -146,6 +146,7 @@ export const NAV_PAGES = Object.freeze([
   { key: 'minecraft', label: 'Minecraft', icon: 'gamepad-2', group: 'tools' },
   { key: 'music', label: 'Music', icon: 'music', group: 'tools' },
   { key: 'tickets', label: 'Tickets', icon: 'ticket', group: 'tools' },
+  { key: 'partnerships', label: 'Partnerships', icon: 'users', group: 'tools' },
   { key: 'tempvoice', label: 'Temp voice', icon: 'mic', group: 'tools' },
   { key: 'stats', label: 'Server stats', icon: 'chart-column', group: 'tools' },
   { key: 'permissions', label: 'Permissions', icon: 'shield-check', group: 'tools' },

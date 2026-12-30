@@ -1697,6 +1697,114 @@ await test('settings & updater: appearance presence, notification recipients and
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
+await test('partnerships: module off by default, invite validation, ping rules and payloads', async () => {
+  const p = await import('../src/partnerships.js');
+  const { PermissionFlagsBits: P } = await import('discord.js');
+  assert.equal(settings.MODULES.partnerships.on, false, 'partnerships module is off by default');
+  assert.equal(settings.DEFAULT_MODULE_BOTS.partnerships, 'tickets');
+
+  assert.equal(p.parseInviteCode('https://discord.gg/abc123'), 'abc123');
+  assert.equal(p.parseInviteCode('discord.com/invite/AbC-12_3'), 'AbC-12_3');
+  assert.equal(p.parseInviteCode('not a link'), null);
+
+  const ad = p.sanitizePartnerAd('Hello @everyone <@123456789012345678> <@&123456789012345678> https://evil.example [Site](https://x.example) join discord.gg/xyz\n\n\n\nWe are **cool**!');
+  assert.doesNotMatch(ad, /@everyone|<@|https?:\/\/|discord\.gg/);
+  assert.match(ad, /Site/);
+  assert.match(ad, /\*\*cool\*\*/);
+
+  const guild = { id: '100000000000000900', name: 'My Server', memberCount: 240 };
+  const cfg = {
+    ourAd: 'Welcome to {server} ({members} members)\n{invite}',
+    ourInvite: 'https://discord.gg/ours',
+    pingDefault: 'none',
+    pingRole: '100000000000000901',
+    minMembers: 10,
+    requirementsNote: 'Pings can be negotiated in the ticket.',
+    panelDescription: 'Press the button and the bot opens a ticket for you. You post our ad, we post yours.',
+    panelChannel: '100000000000000902',
+    panelMessageId: null,
+    channel: '100000000000000903',
+  };
+  assert.equal(p.renderOurAd(guild, cfg), 'Welcome to My Server (240 members)\nhttps://discord.gg/ours');
+  assert.equal(p.pingLabel('none'), 'No ping');
+  assert.equal(p.pingLabel('here'), '@here');
+  assert.equal(p.pingLabel('everyone'), '@everyone');
+  assert.equal(p.pingLabel('custom', { roleId: '100000000000000901' }), '<@&100000000000000901>');
+  assert.deepEqual(p.buildPingPayload('here'), { prefix: '@here ', allowedMentions: { parse: ['everyone'] } });
+  assert.deepEqual(p.buildPingPayload('custom', { roleId: '100000000000000901' }), {
+    prefix: '<@&100000000000000901> ',
+    allowedMentions: { parse: [], roles: ['100000000000000901'] },
+  });
+  assert.deepEqual(p.buildPingPayload('none'), { prefix: '', allowedMentions: { parse: [] } });
+  assert.equal(p.parseCustomPing('@everyone <@&123456789012345678> hi'), '<@&123456789012345678> hi');
+
+  const panel = p.buildPanelPayload(guild, cfg);
+  assert.match(panel.embeds[0].toJSON().title, /Partner with My Server/);
+  assert.match(panel.embeds[0].toJSON().description, /Minimum members:\*\* 10/);
+  assert.equal(panel.components[0].toJSON().components[0].custom_id, 'partner:start');
+
+  // Invite validation: permanent + big enough succeeds; expiring, self, and too-small fail.
+  const client = {
+    fetchInvite: async (code) => ({
+      code,
+      expiresAt: code === 'expired' ? new Date(Date.now() + 1000) : null,
+      maxAge: code === 'expired' ? 3600 : 0,
+      memberCount: code === 'small' ? 5 : 120,
+      guild: { id: code === 'self' ? guild.id : '100000000000000904', name: code === 'small' ? 'Tiny' : 'Partner SMP' },
+    }),
+  };
+  const good = await p.validatePartnerInvite(client, 'https://discord.gg/good', { guildId: guild.id, minMembers: 10 });
+  assert.deepEqual({ code: good.code, guildId: good.guildId, guildName: good.guildName, memberCount: good.memberCount }, {
+    code: 'good', guildId: '100000000000000904', guildName: 'Partner SMP', memberCount: 120,
+  });
+  await assert.rejects(() => p.validatePartnerInvite(client, 'https://discord.gg/expired', { guildId: guild.id, minMembers: 10 }), /expires/);
+  await assert.rejects(() => p.validatePartnerInvite(client, 'https://discord.gg/self', { guildId: guild.id, minMembers: 10 }), /own invite/);
+  await assert.rejects(() => p.validatePartnerInvite(client, 'https://discord.gg/small', { guildId: guild.id, minMembers: 10 }), /at least 10/);
+
+  // Application records + payload builders.
+  const app = p.createApplicationRecord(guild.id, { id: '200000000000000901', username: 'applicant' });
+  assert.equal(app.status, 'open');
+  const updated = p.updateApplication(app.id, {
+    channelId: '100000000000000905',
+    channelName: 'partner-0001',
+    partnerName: 'Partner SMP',
+    partnerMembers: 120,
+    inviteUrl: 'https://discord.gg/good',
+    adText: 'Join Partner SMP!',
+    pingOurs: 'here',
+    pingTheirs: 'everyone',
+    status: 'review',
+  });
+  assert.equal(updated.partnerName, 'Partner SMP');
+  assert.equal(p.getApplicationByChannel('100000000000000905').id, app.id);
+  assert.equal(p.listApplications(guild.id).some((a) => a.id === app.id), true);
+
+  const step1 = p.buildStep1Payload(updated, guild, cfg);
+  assert.match(step1.embeds[0].toJSON().title, /Step 1\/3/);
+  assert.equal(step1.components[0].toJSON().components[0].custom_id, `partner:ad:${app.id}`);
+  const step2 = p.buildStep2Payload(updated, guild, cfg);
+  assert.match(step2.embeds[0].toJSON().description, /Ping in our server.*@here/);
+  assert.match(step2.embeds[0].toJSON().description, /Ping in your server.*@everyone/);
+  assert.ok(step2.components[0].toJSON().components.some((component) => component.custom_id === `partner:pingtheirs:${app.id}`));
+  const review = p.buildReviewPayload(updated, guild, cfg);
+  assert.equal(review.embeds[0].toJSON().image, undefined);
+  const withShot = p.buildReviewPayload({ ...updated, screenshotUrl: 'https://cdn.discordapp.com/attachments/1/2/shot.png' }, guild, cfg);
+  assert.equal(withShot.embeds[0].toJSON().image.url, 'https://cdn.discordapp.com/attachments/1/2/shot.png');
+  assert.ok(review.components[0].toJSON().components.some((component) => component.custom_id === `partner:accept:${app.id}`));
+  const approved = p.buildApprovedPayload(updated, guild, cfg);
+  assert.match(approved.embeds[0].toJSON().title, /partners now/);
+
+  // Staff check accepts configured role, Manage Server, or owner; rejects plain members.
+  const staffRole = { id: 'member-role', guild: { ownerId: 'owner' }, permissions: { has: () => false }, roles: { cache: new Map([['100000000000000906', {}]]) } };
+  const member = { id: 'member', guild: { ownerId: 'owner' }, permissions: { has: () => false }, roles: { cache: new Map() } };
+  const manager = { id: 'manager', guild: { ownerId: 'owner' }, permissions: { has: (bit) => bit === P.ManageGuild }, roles: { cache: new Map() } };
+  const owner = { id: 'owner', guild: { ownerId: 'owner' }, permissions: { has: () => false }, roles: { cache: new Map() } };
+  assert.equal(p.isPartnershipStaff(staffRole, { staffRoles: ['100000000000000906'] }), true);
+  assert.equal(p.isPartnershipStaff(manager, { staffRoles: [] }), true);
+  assert.equal(p.isPartnershipStaff(owner, { staffRoles: [] }), true);
+  assert.equal(p.isPartnershipStaff(member, { staffRoles: ['100000000000000906'] }), false);
+});
+
 closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 

@@ -162,6 +162,9 @@ export const MODULE_META = Object.freeze({
   tickets: define('tickets', 'Tickets', 'community', 'Support ticket panels, private channels, claims and transcripts.', {
     commands: ['ticket'],
   }),
+  partnerships: define('partnerships', 'Partnerships', 'community', 'Partnership applications with private ticket threads, staff approval, ping negotiation and automatic ad posts.', {
+    commands: ['partner'],
+  }),
   giveaways: define('giveaways', 'Giveaways', 'engagement', 'Timed giveaways, entries, rerolls and winners.', {
     background: true, commands: ['giveaway'],
   }),

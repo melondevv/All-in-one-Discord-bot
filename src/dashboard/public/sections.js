@@ -21,6 +21,7 @@ import { automationToolsPage, serverDoctorPage } from '/pages/doctor-tools.js';
 import { customCommandsPage, schedulesPage, starboardPage } from '/pages/phase4.js';
 import { alertsPage, minecraftPage } from '/pages/phase5.js';
 import { ticketsPage } from '/pages/tickets-v2.js';
+import { partnershipsPage } from '/pages/partnerships.js';
 import { autothreadsPage, eventsPage } from '/pages/community.js';
 import { countingPage, statsPage } from '/pages/counting.js';
 import { gamesPage } from '/pages/games.js';
@@ -45,6 +46,7 @@ export const MODULE_INFO = {
   leveling: ['chevrons-up', 'Members earn XP by chatting and unlock reward roles.'],
   music: ['music', 'Plays music in voice channels. Needs a Lavalink server.'],
   tickets: ['ticket', 'Multi-category support tickets with intake forms, claim controls, ratings and transcripts.'],
+  partnerships: ['users', 'Partnership tickets, staff approval, ping negotiation and automatic partner ad posts.'],
   giveaways: ['gift', 'Giveaways members enter with a button. Start one with /giveaway start.'],
   tempvoice: ['mic', 'Joining a lobby channel creates a voice room the member controls.'],
   autoresponder: ['message-square-text', 'Replies automatically when a message matches a trigger.'],
@@ -1018,7 +1020,7 @@ export const SECTIONS = [
   customizationStudioPage, layoutBuilderPage, responseEditorPage,
   moderation, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, honeypot, logging,
   membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage,
-  embedsStudioPage, commandBuilderPage, automationToolsPage, monitoringPage, statusPagesPage, schedulesPage, minecraftPage, music, ticketsPage, tempvoice, statsPage,
+  embedsStudioPage, commandBuilderPage, automationToolsPage, monitoringPage, statusPagesPage, schedulesPage, minecraftPage, music, ticketsPage, partnershipsPage, tempvoice, statsPage,
   permissionsPage, workflowsPage, importPage,
 ];
 export const SECTION_KEYS = new Set(SECTIONS.map((s) => s.key));

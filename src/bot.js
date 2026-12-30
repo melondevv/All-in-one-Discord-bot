@@ -49,6 +49,7 @@ import welcome from './features/welcome.js';
 import leveling from './features/leveling.js';
 import music from './features/music.js';
 import tickets from './features/tickets.js';
+import partnerships from './features/partnerships.js';
 import giveaways from './features/giveaways.js';
 import tempvoice from './features/tempvoice.js';
 import autoresponder from './features/autoresponder.js';
@@ -95,6 +96,7 @@ const ALL_FEATURE_ENTRIES = [
   ['leveling', leveling],
   ['music', music],
   ['tickets', tickets],
+  ['partnerships', partnerships],
   ['giveaways', giveaways],
   ['tempvoice', tempvoice],
   ['autoresponder', autoresponder],

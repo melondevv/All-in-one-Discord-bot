@@ -47,6 +47,7 @@ const PAGE_GROUPS = [
       { key: 'minecraft', label: 'Minecraft', icon: 'gamepad-2' },
       { key: 'music', label: 'Music', icon: 'music' },
       { key: 'tickets', label: 'Tickets', icon: 'ticket' },
+      { key: 'partnerships', label: 'Partnerships', icon: 'users' },
       { key: 'tempvoice', label: 'Temp voice', icon: 'mic' },
       { key: 'stats', label: 'Server stats', icon: 'chart-column' },
     ],

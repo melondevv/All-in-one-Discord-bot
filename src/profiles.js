@@ -78,19 +78,21 @@ const BASE_PROFILE_META = {
     get presenceText() { return presenceFor('Support Tickets'); },
     featureKeys: new Set([
       'tickets',
+      'partnerships',
       'modmailFeature',
       'applications',
       'autoresponder',
     ]),
     moduleKeys: new Set([
       'tickets',
+      'partnerships',
       'modmail',
       'applications',
       'autoresponder',
     ]),
     dashboardPages: [
       ...SHARED_DASHBOARD_PAGES,
-      'tickets', 'inbox', 'applications', 'autoresponder', 'members',
+      'tickets', 'partnerships', 'inbox', 'applications', 'autoresponder', 'members',
     ],
   },
   misc: {

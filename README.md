@@ -15,6 +15,7 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Leveling:** XP for chatting and for time in voice channels, visual PNG `/rank` cards with voice time, `/leaderboard`, level-up messages and reward roles.
 - **Music:** play from YouTube, SoundCloud and more through Lavalink. Includes a queue, loop, shuffle, seek, effects, a DJ role, and buttons on the "Now playing" message.
 - **Tickets:** multi-category button or dropdown ticket panels with custom intake modal questions, staff Claim/Unclaim controls, post-close 1–5 star DM ratings, `.txt` log exports, and an in-dashboard Discord-styled transcript viewer.
+- **Partnerships (v1.7.0, off by default):** automatic server partnerships from a "Partner with us" panel. A private ticket thread opens in your support/tickets channel, the applicant submits their ad and a permanent invite (validated for expiry and minimum members), negotiates ping preferences (`No ping`, `@here`, `@everyone`, or a custom partner ping role) with your staff, and uploads a screenshot proof. One staff approval immediately posts their ad in your partnerships channel with the agreed ping, notifies the applicant, and keeps a partnership history in the dashboard. One-time auto post (no auto repost); partners can apply again later. Configure under **Tools › Partnerships** and use `/partner panel`, `/partner apply`, `/partner list`, `/partner close`.
 - **Giveaways:** members enter with a button. Fair random winners, with reroll.
 - **Temp voice:** joining a lobby creates a voice room the member can lock, limit, rename and hand over.
 - **Sticky messages:** `/sticky create` keeps a message at the bottom of a channel. The bot posts it again a few seconds after people chat.
@@ -58,7 +59,7 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the **Melon 2.0 – 5.0 Roadmap** and [docs/README.md](docs/README.md) for the documentation index.
 
-There are over 65 slash and context-menu commands in total, listed under [Commands](#commands).
+There are over 70 slash and context-menu commands in total, listed under [Commands](#commands).
 
 ## What you need
 
@@ -314,6 +315,7 @@ The line "Built on Melon by melondev.shop" stays in `/botinfo` and the dashboard
 | Leveling | `/rank` `/leaderboard` `/xp add` `/xp remove` `/xp set` `/xp reset` |
 | Music | `/play` `/pause` `/skip` `/stop` `/volume` `/loop` `/shuffle` `/seek` `/remove` `/filter` `/nowplaying` `/queue` |
 | Tickets | `/ticket panel` `/ticket claim` `/ticket unclaim` `/ticket close` `/ticket add` `/ticket remove` |
+| Partnerships | `/partner apply` `/partner panel` `/partner list` `/partner close` |
 | Giveaways | `/giveaway start` `/giveaway end` `/giveaway reroll` `/giveaway list` |
 | Temp voice | `/voice lock` `/voice unlock` `/voice limit` `/voice rename` `/voice kick` `/voice claim` |
 | Community | `/suggest` `/sticky create` `/sticky remove` `/invites stats` `/invites leaderboard` `/invites reset` `/verify` `/apply` `/birthday` `/badges` `/solved` |

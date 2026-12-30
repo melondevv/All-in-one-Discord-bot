@@ -74,7 +74,7 @@ function ago(ms) {
 const MODULE_ICONS = {
   core: 'settings', auth: 'lock', permissions: 'shield', access: 'lock-open', security: 'shield-check', owner: 'crown',
   moderation: 'gavel', approvals: 'shield-check', automod: 'shield-alert', honeypot: 'shield-alert', logging: 'scroll-text', welcome: 'hand', invites: 'user-plus',
-  leveling: 'chevrons-up', music: 'music', tickets: 'ticket', giveaways: 'gift', tempvoice: 'mic',
+  leveling: 'chevrons-up', music: 'music', tickets: 'ticket', partnerships: 'users', giveaways: 'gift', tempvoice: 'mic',
   autoresponder: 'message-square-text', rolemenus: 'mouse-pointer-click', suggestions: 'lightbulb', stickies: 'pin',
   autothreads: 'messages-square', events: 'calendar', workflows: 'zap', counting: 'hash', stats: 'chart-column',
   starboard: 'star', schedules: 'calendar-clock', customcommands: 'code', minecraft: 'gamepad-2', alerts: 'radio',

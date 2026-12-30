@@ -158,6 +158,7 @@ const SCOPE_DEFS = Object.freeze({
       { table: 'giveaways' },
       { table: 'giveaway_entries' },
       { table: 'tickets' },
+      { table: 'partnership_applications' },
       { table: 'ticket_transcripts' },
       { table: 'application_forms' },
       { table: 'application_panels' },
