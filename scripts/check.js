@@ -2100,7 +2100,7 @@ await test('updater: local excluded files are kept', async () => {
 
 const scriptsDir = fileURLToPath(new URL('.', import.meta.url));
 const gameTests = readdirSync(scriptsDir).filter((f) => /^test-game-.+\.js$/.test(f)).sort();
-for (const file of ['test-phase1.js', 'test-phase2.js', 'test-phase3.js', 'test-phase4.js', 'test-phase5.js', 'test-tickets-v2.js', 'test-tickets-v2-ui.js', 'test-v15.js', ...gameTests]) {
+for (const file of ['test-phase1.js', 'test-phase2.js', 'test-phase3.js', 'test-phase4.js', 'test-phase5.js', 'test-tickets-v2.js', 'test-tickets-v2-ui.js', 'test-v15.js', 'test-staff-analytics.js', ...gameTests]) {
   const res = spawnSync(process.execPath, [join(scriptsDir, file)], { encoding: 'utf8' });
   if (res.status !== 0) {
     console.error(`FAIL ${file}\n${res.stderr || res.stdout}`);

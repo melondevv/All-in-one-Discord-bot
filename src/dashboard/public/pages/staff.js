@@ -16,6 +16,7 @@ const PAGE_GROUPS = [
   {
     name: 'Safety',
     pages: [
+      { key: 'staffmgmt', label: 'Staff management', icon: 'users' },
       { key: 'moderation', label: 'Moderation', icon: 'gavel' },
       { key: 'modtools', label: 'Moderation tools', icon: 'shield-alert' },
       { key: 'automod', label: 'Automod', icon: 'shield-alert' },

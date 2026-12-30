@@ -12,6 +12,7 @@ import { EMBED_ROUTE_PATTERNS } from './dashboard/embed-routes.js';
 import { ADVANCED_ROUTE_PATTERNS } from './dashboard/advanced-routes.js';
 import { PLATFORM_ROUTE_PATTERNS } from './dashboard/platform-routes.js';
 import { V15_ROUTE_PATTERNS } from './dashboard/v15-routes.js';
+import { STAFF_ROUTE_PATTERNS } from './dashboard/staff-routes.js';
 import { getGuild, STAFF_PAGE_KEYS } from './settings.js';
 import { dashboardUrl } from './util.js';
 
@@ -61,6 +62,7 @@ const MODULE_PAGE = {
   newyear: 'newyear',
   monitoring: 'monitoring',
   accountability: 'accountability',
+  staffmgmt: 'staffmgmt',
   modmail: 'inbox',
 };
 
@@ -92,6 +94,7 @@ const ROUTE_PAGES = [
   ...ADVANCED_ROUTE_PATTERNS,
   ...PLATFORM_ROUTE_PATTERNS,
   ...V15_ROUTE_PATTERNS,
+  ...STAFF_ROUTE_PATTERNS,
 ];
 
 export const isGuildManager = (member) => Boolean(member?.permissions?.has?.(P.ManageGuild));

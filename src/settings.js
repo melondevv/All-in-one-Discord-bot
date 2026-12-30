@@ -174,6 +174,7 @@ export const MODULES = {
   newyear: { label: 'New Year countdown', on: false },
   monitoring: { label: 'Status monitoring', on: true },
   accountability: { label: 'Staff accountability', on: true },
+  staffmgmt: { label: 'Staff management', on: true },
   modmail: { label: 'Modmail', on: true },
 };
 
@@ -186,7 +187,7 @@ export const STAFF_PAGE_KEYS = [
   'autothreads', 'events', 'counting', 'customcommands', 'alerts',
   'embeds', 'schedules', 'minecraft', 'music', 'tickets', 'partnerships', 'tempvoice', 'stats', 'games',
   'applications', 'broadcasts', 'newyear', 'members', 'punishments', 'approvals', 'modcenter', 'monitoring', 'statuspages',
-  'studio', 'layout', 'responses', 'modulestudio', 'commandbuilder', 'accountability',
+  'studio', 'layout', 'responses', 'modulestudio', 'commandbuilder', 'accountability', 'staffmgmt',
   'inbox', 'shield', 'doctor', 'automation',
 ];
 
@@ -205,6 +206,7 @@ export const DEFAULT_MODULE_BOTS = Object.freeze({
   logging: 'mod',
   verification: 'mod',
   accountability: 'mod',
+  staffmgmt: 'mod',
   monitoring: 'mod',
   tickets: 'tickets',
   partnerships: 'tickets',
@@ -579,6 +581,14 @@ export const guildSchema = {
       channels: { enabled: S.bool(false), template: S.str('Channels: {count}', 100, 1), channelId: S.id() },
       roles: { enabled: S.bool(false), template: S.str('Roles: {count}', 100, 1), channelId: S.id() },
     },
+  },
+  staffmgmt: {
+    staffRoles: S.ids(25),
+    announceChannelId: S.id(),
+    warnChannelId: S.id(),
+    promotionMessage: S.str('🎉 {user} has been promoted from **{from}** to **{to}**!', 800),
+    dmOnWarning: S.bool(true),
+    promotionScore: S.int(100, 0, 100_000),
   },
   staff: {
     roles: S.list(

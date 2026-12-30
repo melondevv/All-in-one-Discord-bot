@@ -2,6 +2,97 @@
 // Strict CSP: plain ES module, DOM built with h() and document.createElementNS, no inline styles.
 import { alert, button, group, h, icon, number } from '/ui.js';
 
+// ---- Advanced analytics helpers ------------------------------------------------------------
+
+const fieldBox = (...children) => h('div', { class: 'field field-stacked' }, ...children);
+
+function dataTable(headers, rows) {
+  return fieldBox(h('div', { class: 'table-wrap' },
+    h('table', { class: 'table' },
+      h('thead', null, h('tr', null, headers.map(([label, cls]) => h('th', { scope: 'col', class: cls }, label)))),
+      h('tbody', null, rows))));
+}
+
+function channelCard(advanced) {
+  const channels = advanced?.channels ?? [];
+  if (!channels.length) {
+    return group('Most active channels', `Where conversation happened over the last ${advanced?.days ?? 30} days.`,
+      fieldBox(h('p', { class: 'empty' }, 'No channel activity recorded in this period yet. New messages show up within a minute.')));
+  }
+  const max = Math.max(1, ...channels.map((entry) => entry.messages));
+  const rows = channels.map((entry, index) => h('tr', null,
+    h('td', { class: 'num' }, `#${index + 1}`),
+    h('td', null, entry.found ? `#${entry.name}` : h('span', { class: 'field-hint' }, entry.name)),
+    h('td', { class: 'num' }, number(entry.messages)),
+    h('td', { class: 'num' }, `${entry.share}%`),
+    h('td', null, h('div', { style: { height: '6px', minWidth: '80px', background: 'var(--line-soft)' } },
+      h('div', { style: { height: '100%', width: `${Math.round((entry.messages / max) * 100)}%`, background: 'var(--rind-pale)' } })))));
+  return group('Most active channels', `Where conversation happened over the last ${advanced?.days ?? 30} days. Share is out of all recorded messages in the period.`,
+    dataTable([['#', 'num'], ['Channel'], ['Messages', 'num'], ['Share', 'num'], ['Activity']], rows));
+}
+
+function staffCard(advanced) {
+  const board = advanced?.staff;
+  if (!board || board.staff.length === 0) {
+    return group('Staff performance', 'Messages, staff actions, tickets, application reviews, warnings and review ratings for your staff team, combined into one score.',
+      fieldBox(
+        h('p', { class: 'empty' }, 'No staff members on the roster yet. Set staff roles under Safety › Staff Management, or record a warning, promotion or review there.'),
+        h('p', { class: 'field-hint' }, board?.formula?.note ?? 'Score = messages + 2×staff actions + 2×closed tickets + 3×application reviews + 2×review stars − 5×active warnings.')));
+  }
+  const rows = board.staff.slice(0, 15).map((entry) => h('tr', null,
+    h('td', { class: 'num' }, `#${entry.rank}`),
+    h('td', null, entry.name),
+    h('td', { class: 'num' }, number(entry.messages)),
+    h('td', { class: 'num' }, number(entry.staffActions)),
+    h('td', { class: 'num' }, number(entry.tickets)),
+    h('td', { class: 'num' }, number(entry.applications)),
+    h('td', { class: 'num' }, entry.warnings ? number(entry.warnings) : '0'),
+    h('td', { class: 'num' }, entry.ratingAvg === null ? '—' : `${entry.ratingAvg}/5`),
+    h('td', { class: 'num' }, h('strong', null, number(entry.score))),
+    h('td', null, entry.readyForPromotion ? h('span', { class: 'badge badge-success' }, 'Ready') : '')));
+  return group('Staff performance', `Last ${board.range?.days ?? 30} days. ${board.formula?.note ?? ''}`,
+    dataTable(
+      [['Rank', 'num'], ['Staff member'], ['Messages', 'num'], ['Actions', 'num'], ['Tickets', 'num'], ['Apps', 'num'], ['Warnings', 'num'], ['Reviews', 'num'], ['Score', 'num'], ['Status']],
+      rows,
+    ),
+    fieldBox(h('p', { class: 'field-hint' }, 'Manage staff roles, warnings, promotions and reviews on the Safety › Staff Management page.')));
+}
+
+function predictionRow(entry) {
+  const tone = entry.leaveChance >= 60 ? 'error' : entry.leaveChance >= 50 ? 'warning' : entry.stayChance >= 65 ? 'success' : 'muted';
+  const factors = (entry.factors ?? []).slice(0, 4).map((factor) => `${factor.label} (${factor.effect})`).join(' · ');
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 0', borderTop: '1px solid var(--line-soft)' } },
+    h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' } },
+      h('strong', null, entry.name),
+      h('span', { class: `badge badge-${tone}` }, `${entry.stayChance}% stay`),
+      h('span', { class: 'badge badge-muted' }, `${entry.leaveChance}% leave`),
+      h('span', { class: 'field-hint' }, `${entry.confidence} confidence`),
+      entry.inServer ? null : h('span', { class: 'badge badge-muted' }, 'Left the server')),
+    h('div', { style: { height: '6px', background: 'var(--line-soft)' }, title: `${entry.stayChance}% chance to stay` },
+      h('div', { style: { height: '100%', width: `${entry.stayChance}%`, background: 'var(--rind-pale)' } })),
+    factors && h('p', { class: 'field-hint' }, factors));
+}
+
+function predictionsCard(advanced) {
+  const predictions = advanced?.predictions;
+  if (!predictions || !predictions.members?.length) {
+    return group('Join & leave predictions', 'A deterministic stay/leave estimate per member, built from recorded activity.',
+      fieldBox(h('p', { class: 'empty' }, 'Not enough activity recorded yet. Once members chat or join voice, their stay/leave estimate appears here.')));
+  }
+  return group('Join & leave predictions', `Estimated chance each member stays or leaves, from recorded activity over the last 30 days. ${predictions.note ?? ''}`,
+    fieldBox(h('div', { class: 'insights-prediction-cols', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '20px' } },
+      h('div', null,
+        h('h3', { class: 'field-label' }, `At risk of leaving (${predictions.atRisk.length})`),
+        predictions.atRisk.length
+          ? predictions.atRisk.map(predictionRow)
+          : h('p', { class: 'field-hint' }, 'Nobody is above a 50% leave chance right now.')),
+      h('div', null,
+        h('h3', { class: 'field-label' }, `Most likely to stay (${predictions.loyal.length})`),
+        predictions.loyal.length
+          ? predictions.loyal.map(predictionRow)
+          : h('p', { class: 'field-hint' }, 'No members above 65% stay chance yet.')))));
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RANGES = [
   [7, '7 days'],
@@ -321,7 +412,7 @@ export const insightsPage = {
   label: 'Insights',
   icon: 'activity',
   group: 'Server',
-  intro: 'What is happening right now, and daily activity for the last 90 days. New numbers show up within a minute.',
+  intro: 'What is happening right now, daily activity for the last 90 days, your most active channels, staff performance and stay/leave predictions. New numbers show up within a minute.',
   render(ctx) {
     const st = getState(ctx);
     if (!st.loaded && !st.loading && !st.error) {
@@ -361,6 +452,10 @@ export const insightsPage = {
     }
 
     const { now, totals, series, days } = st.payload;
+    const advanced = st.payload.advanced ?? null;
+    const messageStats = advanced?.messageStats;
+    const growthSeries = (advanced?.memberGrowth ?? []).map((row) => ({ day: row.day, members: row.members }));
+    const latestMembers = growthSeries.length ? growthSeries[growthSeries.length - 1].members : (now.members ?? 0);
     const dataKey = chartDataKey(st.payload);
     const animate = dataKey !== st.drawnKey;
     st.drawnKey = dataKey;
@@ -376,6 +471,9 @@ export const insightsPage = {
 
     const totalsStrip = h('dl', { class: 'facts insights-totals' },
       fact(`Messages (${days}d)`, number(totals.messages ?? 0)),
+      messageStats && fact('Avg per day', number(messageStats.avgPerDay)),
+      messageStats && fact('Peak day', messageStats.peakDay ? `${number(messageStats.peakMessages)} · ${shortDate(messageStats.peakDay)}` : '—'),
+      messageStats?.busiestChannel && fact('Busiest channel', `#${messageStats.busiestChannel.name}`, `${number(messageStats.busiestChannel.messages)} messages`),
       fact(`Joins (${days}d)`, number(totals.joins ?? 0)),
       fact(`Leaves (${days}d)`, number(totals.leaves ?? 0)),
       fact('Net growth', netText),
@@ -419,6 +517,17 @@ export const insightsPage = {
           barChart(series, { field: 'commands', label: 'Commands used', unit: 'commands', tone: 'gold', days }),
           null,
           (totals.commands ?? 0) === 0,
-        )));
+        ),
+        chartCard(
+          'Member growth',
+          `${number(latestMembers)} members`,
+          lineAreaChart(growthSeries, { field: 'members', label: 'Members', tone: 'sky', days }),
+          null,
+          latestMembers === 0,
+        )),
+      advanced && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '24px' } },
+        channelCard(advanced),
+        staffCard(advanced),
+        predictionsCard(advanced)));
   },
 };

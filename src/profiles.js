@@ -48,6 +48,7 @@ const BASE_PROFILE_META = {
       'punishContext',
       'approvals',
       'accountability',
+      'staffmgmt',
       'caseCapture',
       'reportsFeature',
       'appealsFeature',
@@ -64,12 +65,13 @@ const BASE_PROFILE_META = {
       'logging',
       'verification',
       'accountability',
+      'staffmgmt',
       'monitoring',
     ]),
     dashboardPages: [
       ...SHARED_DASHBOARD_PAGES,
       'moderation', 'modtools', 'modcenter', 'punishments', 'approvals', 'automod', 'honeypot',
-      'logging', 'shield', 'accountability', 'members', 'monitoring', 'statuspages',
+      'logging', 'shield', 'accountability', 'staffmgmt', 'members', 'monitoring', 'statuspages',
     ],
   },
   tickets: {

@@ -52,6 +52,8 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Private by default:** list your server IDs in `ALLOWED_GUILDS` and the bot leaves any other server right away. See [Keep it private](#keep-it-private).
 - **Auto responses, suggestions, reminders, AFK, and small games.**
 - **Emoji pack:** the bot draws its own icon set in your colors and uploads it as custom emojis, either to the bot itself (works in every server) or to one server.
+- **Advanced Server Analytics (v1.10.0):** the Insights page now tracks messages per channel and per member (90 days, pruned automatically). It adds member growth graphs, message statistics (average per day, peak day, busiest channel), a **most active channels** ranking, a **staff performance** table, and deterministic **join & leave predictions** — a stay/leave percentage for each member built from visible weighted factors (message volume, week-over-week momentum, recency, voice time and tenure).
+- **Staff Management 2.0 (v1.10.0):** **Safety › Staff Management** page and `/staff` commands. Staff warnings (1–10 points, DM and log-channel notifications, revoke with confirmation), promotions with **automatic announcement messages** (template, channel and placeholders configured in the dashboard), performance reviews (1–5 stars with strengths and areas to improve), a points-based **staff leaderboard** (messages, staff actions, tickets, application reviews, review stars, minus active warnings), "ready to promote" marks from a configurable score target, and a one-click starter **Staff Application** form in the Applications module.
 - **Embed Studio & Webhooks (v1.5.0):** visual multi-embed editor (up to 10 embeds, fields, buttons, templates, presets, undo/redo, live Discord preview), two-way YAML editor with syntax highlighting and line/column validation, rate-limit-safe channel Embed Scanner, token-safe Webhook manager, and live in-place customization of built-in bot embeds & `/verify` panels.
 - **Customization Studio, Theme Engine & White-Label Branding (v1.5.0):** global/server/role/user customization scopes with auto-drafts, undo/redo, version history, publish/discard, JSON/YAML import/export, 15 built-in theme presets, 20+ HEX/RGB color tokens, typography/radius/glass/motion controls, white-label dashboard branding & domain diagnostics, customizable dashboard layout with 19 modular widgets, and Universal Bot Response Editor with strict placeholder validation.
 - **Module Studio & Visual Command Builder (v1.5.0):** modular resource controls to enable/disable entire systems and background tasks, dependency warnings, per-command cooldowns/renames/permissions, and a no-code visual slash command builder with typed arguments and validated actions.
@@ -61,7 +63,7 @@ Melon is an open-source Discord bot with moderation, automod, logging, welcome m
 - **Support, Melon Shield & Server Tools (v1.5.0):** Unified Support Inbox (Tickets, Modmail DM bridge, `Report Message`/`Report User`, Ban Appeals), Melon Shield (deterministic Raid Shield, Anti-Nuke, Server Structure Snapshots with diff & restore, Role Persistence, Exact-Restore `/lockdown`), Server Doctor & Permission Simulator, Secret Leak Guard, tamper-evident audit hash chain, Media Evidence Vault, signed Incoming/Outgoing Webhook Gateway, Workflows v2 dry-run simulator, Birthdays/Badges/Forum `/solved`, and global `Ctrl+K` Command Palette.
 - **Dashboard:** every setting, with a live preview of the exact messages the bot will send.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the **Melon 2.0 – 5.0 Roadmap** and [docs/README.md](docs/README.md) for the documentation index.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the **Melon 2.0 – 5.0 Roadmap** and [docs/README.md](docs/README.md) for the documentation index. Release history is in [CHANGELOG.md](CHANGELOG.md); module-by-module guides live in [docs/modules/](docs/modules/README.md); required Discord permissions and intents are in [docs/PERMISSIONS.md](docs/PERMISSIONS.md); upgrading is covered in [docs/UPGRADING.md](docs/UPGRADING.md).
 
 There are over 70 slash and context-menu commands in total, listed under [Commands](#commands).
 
@@ -192,7 +194,7 @@ Before it logs in, the bot asks Discord how your application is set up and print
 ```text
 [music] LAVALINK_HOST is not set, so music is off. See README.md to connect a Lavalink server.
 [bot] Logged in as Melon#1234 in 0 servers.
-[bot] Registered 54 slash commands (global).
+[bot] Registered 75 slash commands (global).
 [bot] Add the bot to a server: https://discord.com/oauth2/authorize?client_id=...
 [dashboard] Listening on port 25565. Sign in with the link from /dashboard in your server.
 ```

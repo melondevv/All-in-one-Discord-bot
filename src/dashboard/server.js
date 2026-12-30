@@ -10,6 +10,7 @@ import config from '../../config.js';
 import { activeProfile } from '../profiles.js';
 import { authorizeGuildRequest, isAllowed, isPrivate, makePass, readPass, resolveDashboardAccess } from '../access.js';
 import { getAnalytics } from '../analytics.js';
+import { getAdvancedAnalytics } from '../analytics-advanced.js';
 import { addressKey, clientAddress, createLimiter, guardServer, isLoopback, isProxied } from './limits.js';
 import { sanitizeCss } from './branding.js';
 import { applyPermissionPlan, channelPermissions } from './permissions.js';
@@ -80,6 +81,7 @@ import { registerEmbedRoutes } from './embed-routes.js';
 import { registerAdvancedRoutes, registerPublicStatusRoutes } from './advanced-routes.js';
 import { registerPlatformPublicRoutes, registerPlatformRoutes } from './platform-routes.js';
 import { registerV15PublicRoutes, registerV15Routes } from './v15-routes.js';
+import { registerStaffRoutes } from './staff-routes.js';
 import { recordSessionMeta, touchSessionMeta } from '../security-guards.js';
 
 const API = 'https://discord.com/api/v10';
@@ -613,7 +615,10 @@ export function startDashboard(client) {
 
   api.get('/guilds/:guildId/analytics', (req, res) => {
     const days = Number.parseInt(req.query.days, 10);
-    res.json(getAnalytics(req.guild, { days }));
+    res.json({
+      ...getAnalytics(req.guild, { days }),
+      advanced: getAdvancedAnalytics(req.guild, { days }),
+    });
   });
 
   api.patch('/guilds/:guildId/settings', async (req, res) => {
@@ -741,6 +746,7 @@ export function startDashboard(client) {
   registerAdvancedRoutes(api, { recordAudit, dashboardBaseUrl: base });
   registerPlatformRoutes(api, { client, recordAudit, ownerOnly });
   registerV15Routes(api, { client, recordAudit });
+  registerStaffRoutes(api, { client, recordAudit });
 
   // ---- Phase 3: Live PNG Card Previews --------------------------------------------------------
   const hexOr = (value, fallback) => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback);

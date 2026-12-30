@@ -227,6 +227,9 @@ export const MODULE_META = Object.freeze({
   accountability: define('accountability', 'Accountability', 'staff', 'Who did what, with staff actions tied back to moderation cases.', {
     dependencies: ['moderation'], background: true,
   }),
+  staffmgmt: define('staffmgmt', 'Staff management', 'staff', 'Staff warnings, promotions, performance reviews, applications and a points leaderboard.', {
+    commands: ['staff'],
+  }),
   modmail: define('modmail', 'Modmail', 'community', 'Private member-to-staff DM threads with snippets, internal notes and transcripts.', {
     commands: ['modmail'],
   }),

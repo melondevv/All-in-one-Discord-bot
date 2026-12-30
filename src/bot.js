@@ -76,6 +76,7 @@ import applications from './features/applications.js';
 import punishContext from './features/punish-context.js';
 import approvals from './features/approvals.js';
 import accountability from './features/accountability.js';
+import staffmgmt from './features/staffmgmt.js';
 import caseCapture from './features/case-capture.js';
 import modmailFeature from './features/modmail.js';
 import reportsFeature from './features/reports.js';
@@ -126,6 +127,7 @@ const ALL_FEATURE_ENTRIES = [
   ['punishContext', punishContext],
   ['approvals', approvals],
   ['accountability', accountability],
+  ['staffmgmt', staffmgmt],
   ['caseCapture', caseCapture],
   ['modmailFeature', modmailFeature],
   ['reportsFeature', reportsFeature],

@@ -36,6 +36,7 @@ import { importPage } from '/pages/import.js';
 import { workflowsPage } from '/pages/workflows.js';
 import { insightsPage } from '/pages/insights.js';
 import { staffPage } from '/pages/staff.js';
+import { staffMgmtPage } from '/pages/staffmgmt.js';
 
 export const GROUPS = ['Server', 'Customize', 'Safety', 'Community', 'Tools'];
 
@@ -76,6 +77,7 @@ export const MODULE_INFO = {
   applications: ['file-text', 'Custom application forms, drafts, staff reviews and auto-role grants.'],
   monitoring: ['activity', 'Real-time uptime checks, incidents, Discord status panels and public status pages.'],
   accountability: ['shield-alert', 'Deterministic staff action tracking, abuse rules and management review cases.'],
+  staffmgmt: ['users', 'Staff warnings, promotions with automatic announcements, performance reviews, applications and a points leaderboard.'],
   modmail: ['message-square', 'Private DM-to-thread support bridge with snippets, internal notes and transcripts.'],
 };
 
@@ -1025,7 +1027,7 @@ const tempvoice = {
 export const SECTIONS = [
   overview, insightsPage, serverDoctorPage, appearance, renamerPage, modules, moduleStudioPage, auditPage, staffPage, granularPermsPage,
   customizationStudioPage, layoutBuilderPage, responseEditorPage,
-  moderation, modtoolsPage, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, honeypot, logging,
+  moderation, modtoolsPage, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, staffMgmtPage, shieldPage, automod, honeypot, logging,
   membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage, broadcastsPage, newyearPage,
   embedsStudioPage, commandBuilderPage, automationToolsPage, monitoringPage, statusPagesPage, schedulesPage, minecraftPage, music, ticketsPage, partnershipsPage, tempvoice, statsPage,
   permissionsPage, workflowsPage, importPage,
