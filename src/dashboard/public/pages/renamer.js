@@ -20,6 +20,26 @@ const KIND_LABEL = {
   stage: 'Stage',
 };
 
+function buildPromptText(guildName, channels) {
+  const lines = [
+    `Help me theme my Discord server "${guildName}" so every category and channel follows one clean, consistent style.`,
+    'Rename every item below. Keep each channel recognizable so members still know what it is for.',
+    'Rules:',
+    '- Keep every name between 1 and 100 characters, on a single line.',
+    '- Keep the server family-friendly.',
+    '- You may use matching emoji, prefixes and separators like "・" or "┃" to create one cohesive theme.',
+    '- Do not use @everyone or @here.',
+    '',
+    'Put your final answer in ONE plain copyable markdown code block and nothing else outside it.',
+    'Inside the code block, return ONLY one line per item in this exact format, with no explanations, numbering, bullets, slashes or extra lines:',
+    '<channelId> | <new name>',
+    '',
+    'Items:',
+    ...channels.map((c) => `${c.id} | ${KIND_LABEL[c.kind] ?? c.kind}${c.parentName ? ` in ${c.parentName}` : ''} | ${c.name}`),
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
 function cleanName(value) {
   let name = String(value ?? '').replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim().replace(/\s{2,}/g, ' ');
   name = name.replace(/@(?:everyone|here)\b/gi, '').trim().replace(/^#\s*/, '');
@@ -60,7 +80,7 @@ function parsePaste(text) {
   for (const lineRaw of raw.split(/\r?\n/)) {
     const line = lineRaw.trim().replace(/^[-*•]\s+/, '');
     if (!line) continue;
-    const match = /^[`"']?(\d{17,20})[`"']?\s*(?:\||=>|->|—|–|:|=|\t|,)\s*(.+)$/.exec(line);
+    const match = /^\/?[`"']?(\d{17,20})[`"']?\s*(?:\||=>|->|—|–|:|=|\t|,)\s*(.+)$/.exec(line);
     if (!match) continue;
     const check = checkName(match[2].trim().replace(/^`+|`+$/g, '').trim());
     if (!check.ok) { errors.push(`${match[1]}: ${check.error}`); continue; }
@@ -76,7 +96,7 @@ export const renamerPage = {
   label: 'Bulk Rename',
   icon: 'pencil',
   group: 'Server',
-  intro: 'Rename every channel and category in one go. Copy the ready-made prompt into ChatGPT (or any AI), paste its answer back, preview the changes, then apply them together. Undo is available after applying.',
+  intro: 'Rename every channel and category in one go. Exclude any categories or channels you want untouched, copy the ready-made prompt into ChatGPT (or any AI), paste its answer back, preview the changes, then apply them together. Rollback/undo is available after applying.',
 
   render(ctx) {
     const st = (ctx.ui.renamer ??= {
@@ -93,8 +113,31 @@ export const renamerPage = {
       errors: [],
       lastResult: null,
       applying: false,
+      excludeCategoryIds: [],
+      excludeChannelIds: [],
+      excludeRestored: false,
     });
     const guildId = ctx.data.guild.id;
+    const excludeKey = `melon.renamer.excludes.${guildId}`;
+    if (!st.excludeRestored) {
+      st.excludeRestored = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem(excludeKey) || 'null');
+        if (saved && typeof saved === 'object') {
+          st.excludeCategoryIds = Array.isArray(saved.categories) ? saved.categories.filter((id) => typeof id === 'string') : [];
+          st.excludeChannelIds = Array.isArray(saved.channels) ? saved.channels.filter((id) => typeof id === 'string') : [];
+        }
+      } catch {
+        // ignore malformed local storage
+      }
+    }
+    const persistExclusions = () => {
+      try {
+        localStorage.setItem(excludeKey, JSON.stringify({ categories: st.excludeCategoryIds, channels: st.excludeChannelIds }));
+      } catch {
+        // storage may be unavailable in private contexts
+      }
+    };
 
     const load = async (reset = false) => {
       if (st.loading) return;
@@ -129,20 +172,62 @@ export const renamerPage = {
         h('div', { class: 'action-row' }, button('Try again', { kind: 'secondary', icon: 'refresh-cw', onclick: () => load(false) })));
     }
 
+    const isIgnored = (channel) => (
+      channel.kind === 'category'
+        ? (st.excludeCategoryIds ?? []).includes(channel.id)
+        : (st.excludeChannelIds ?? []).includes(channel.id)
+          || Boolean(channel.parentId && (st.excludeCategoryIds ?? []).includes(channel.parentId))
+    );
+    const includedChannels = st.channels.filter((channel) => !isIgnored(channel));
+    const ignoredCount = st.channels.length - includedChannels.length;
+    const currentPrompt = buildPromptText(ctx.data.guild.name, includedChannels);
+
     const resultBox = h('div');
     if (st.lastResult) {
       const r = st.lastResult;
       const failedDetails = (r.results ?? []).filter((x) => x.ok === false).slice(0, 8).map((x) => `• ${x.id}: ${x.error}`);
+      const doneWord = r.action === 'undo' ? 'Restored' : 'Renamed';
+      const skipWord = r.action === 'undo' ? 'skipped' : 'unchanged';
       resultBox.replaceChildren(alert(r.failed ? 'warn' : 'success', r.failed ? 'triangle-alert' : 'check',
-        h('p', null, `Renamed **${number(r.applied ?? 0)}** channel${r.applied === 1 ? '' : 's'}${r.skipped ? ` · ${number(r.skipped)} unchanged` : ''}${r.failed ? ` · ${number(r.failed)} failed` : ''}.`),
+        h('p', null, `${doneWord} **${number(r.applied ?? 0)}** channel${r.applied === 1 ? '' : 's'}${r.skipped ? ` · ${number(r.skipped)} ${skipWord}` : ''}${r.failed ? ` · ${number(r.failed)} failed` : ''}.`),
         failedDetails.length ? h('ul', null, failedDetails.map((line) => h('li', null, line))) : null));
     }
 
-    // ---- 1. ChatGPT prompt --------------------------------------------------------------------
-    const promptBox = h('textarea', { class: 'input mono', rows: 8, readonly: true, spellcheck: 'false', 'aria-label': 'Prompt for ChatGPT', value: st.prompt });
+    // ---- 1. Exclusions + ChatGPT prompt -------------------------------------------------------
+    const categoryList = st.channels.filter((channel) => channel.kind === 'category');
+    const channelList = st.channels.filter((channel) => channel.kind !== 'category');
+    const makeExcludeSelect = (items, selected, onchange, size = 5, id = null) => {
+      const select = h('select', {
+        class: 'select',
+        id,
+        multiple: true,
+        size: Math.min(size, Math.max(2, items.length)),
+        onchange: (event) => onchange([...event.target.selectedOptions].map((option) => option.value)),
+      }, items.map((item) => h('option', { value: item.id }, item.kind === 'category' ? item.name : `${item.parentName ? `${item.parentName} / ` : ''}${item.name}`)));
+      const chosen = new Set(selected);
+      for (const option of select.options) option.selected = chosen.has(option.value);
+      return select;
+    };
+    const excludeBox = h('div', { class: 'field field-stacked', style: { marginBottom: '12px' } },
+      h('div', { class: 'field-text' },
+        h('span', { class: 'field-label' }, 'Ignore categories and channels (optional)'),
+        h('p', { class: 'field-hint' }, `Ignored items are left out of the prompt, preview and Apply. Ignoring a category also ignores every channel inside it.${ignoredCount ? ` Currently ignoring ${number(ignoredCount)} item${ignoredCount === 1 ? '' : 's'}.` : ''}`)),
+      categoryList.length > 0 && h('label', { class: 'field-label', for: 'renamer-exclude-categories' }, 'Ignore categories (multi-select)'),
+      categoryList.length > 0 && makeExcludeSelect(categoryList, st.excludeCategoryIds ?? [], (values) => {
+        st.excludeCategoryIds = values;
+        persistExclusions();
+        ctx.refresh();
+      }, 5, 'renamer-exclude-categories'),
+      channelList.length > 0 && h('label', { class: 'field-label', for: 'renamer-exclude-channels' }, 'Ignore individual channels (multi-select)'),
+      channelList.length > 0 && makeExcludeSelect(channelList, st.excludeChannelIds ?? [], (values) => {
+        st.excludeChannelIds = values;
+        persistExclusions();
+        ctx.refresh();
+      }, 7, 'renamer-exclude-channels'));
+    const promptBox = h('textarea', { class: 'input mono', rows: 8, readonly: true, spellcheck: 'false', 'aria-label': 'Prompt for ChatGPT', value: currentPrompt });
     const copyPrompt = async () => {
       try {
-        await navigator.clipboard.writeText(st.prompt);
+        await navigator.clipboard.writeText(currentPrompt);
         ctx.toast('Prompt copied. Paste it into ChatGPT and bring the answer back.', 'success');
       } catch {
         promptBox.focus();
@@ -152,10 +237,12 @@ export const renamerPage = {
     };
     const promptGroup = group(
       '1. Copy the prompt into ChatGPT',
-      'Includes every category and channel with IDs. Ask ChatGPT to restyle the names to one theme; it will answer with “channelId | new name” lines.',
+      'Includes every selected category and channel with IDs. Ask ChatGPT to restyle the names to one theme; it will answer with a single copyable “channelId | new name” code block.',
+      excludeBox,
       h('div', { class: 'field field-stacked' },
         h('div', { class: 'action-row', style: { marginBottom: '8px' } },
-          button('Copy prompt for ChatGPT', { kind: 'primary', icon: 'copy', onclick: copyPrompt })),
+          button('Copy prompt for ChatGPT', { kind: 'primary', icon: 'copy', onclick: copyPrompt, disabled: includedChannels.length === 0 }),
+          includedChannels.length === 0 && h('p', { class: 'field-hint' }, 'Every channel is ignored — deselect something above first.')),
         promptBox),
     );
 
@@ -206,7 +293,7 @@ export const renamerPage = {
     const validatePlan = () => {
       let changed = 0;
       let invalid = 0;
-      for (const channel of st.channels) {
+      for (const channel of includedChannels) {
         const raw = st.plan[channel.id] ?? channel.name;
         const check = checkName(raw);
         const isChanged = check.ok && check.name !== channel.name;
@@ -220,7 +307,7 @@ export const renamerPage = {
           ref.row.classList.toggle('is-invalid', !check.ok);
         }
       }
-      changedCountNode.textContent = `${number(changed)} rename${changed === 1 ? '' : 's'} ready${invalid ? ` · ${number(invalid)} invalid` : ''}`;
+      changedCountNode.textContent = `${number(changed)} rename${changed === 1 ? '' : 's'} ready${invalid ? ` · ${number(invalid)} invalid` : ''}${ignoredCount ? ` · ${number(ignoredCount)} ignored` : ''}`;
       applyButton.disabled = Boolean(st.applying) || !st.canRename || !st.botCanRename || changed === 0 || invalid > 0;
       applyButton.replaceChildren(icon(st.applying ? 'loader-circle' : 'check', `icon${st.applying ? ' spin' : ''}`), h('span', null, st.applying ? 'Applying…' : `Apply ${changed} rename${changed === 1 ? '' : 's'}`));
     };
@@ -228,18 +315,18 @@ export const renamerPage = {
     const apply = async () => {
       if (st.applying) return;
       const changes = [];
-      for (const channel of st.channels) {
+      for (const channel of includedChannels) {
         const check = checkName(st.plan[channel.id] ?? channel.name);
         if (!check.ok) { ctx.toast(`${channel.name}: ${check.error}`, 'error'); return; }
         if (check.name !== channel.name) changes.push({ id: channel.id, name: check.name });
       }
       if (!changes.length) return;
-      if (!confirm(`Rename ${changes.length} channel${changes.length === 1 ? '' : 's'} in this server now? You can undo this afterwards.`)) return;
+      if (!confirm(`Rename ${changes.length} channel${changes.length === 1 ? '' : 's'} in this server now? You can roll back this afterwards.`)) return;
       st.applying = true;
       validatePlan();
       try {
         const res = await ctx.post('/renamer/apply', { changes });
-        st.lastResult = res;
+        st.lastResult = { ...res, action: 'apply' };
         st.paste = '';
         st.errors = [];
         st.plan = {};
@@ -259,7 +346,7 @@ export const renamerPage = {
       ctx.refresh();
     };
 
-    const rows = st.channels.map((channel) => {
+    const rows = includedChannels.map((channel) => {
       const input = h('input', {
         class: 'input',
         id: `rename-${channel.id}`,
@@ -294,7 +381,7 @@ export const renamerPage = {
       !st.canRename && alert('warn', 'lock', 'You need the Manage Channels permission in Discord to apply bulk renames.'),
       !st.botCanRename && alert('warn', 'triangle-alert', 'Give the bot’s role the Manage Channels permission, then reload this page.'),
       rows.length === 0
-        ? h('p', { class: 'empty' }, 'No channels or categories found.')
+        ? h('p', { class: 'empty' }, ignoredCount ? 'Every channel is ignored. Deselect items above to include them.' : 'No channels or categories found.')
         : h('div', { class: 'table-wrap' },
           h('table', { class: 'table' },
             h('thead', null, h('tr', null,
@@ -321,25 +408,33 @@ export const renamerPage = {
 
     // ---- 4. Undo history ----------------------------------------------------------------------
     const undo = async (id) => {
-      if (!confirm('Undo this bulk rename and restore the previous names? Channels renamed again since then are skipped.')) return;
+      if (!confirm('Roll back this bulk rename and restore the previous names? Channels renamed again since then are skipped.')) return;
       try {
         const res = await ctx.post(`/renamer/undo/${id}`, {});
-        st.lastResult = res;
+        st.lastResult = { ...res, action: 'undo' };
         st.plan = {};
         const fresh = await ctx.fetch('/renamer');
         st.channels = Array.isArray(fresh?.channels) ? fresh.channels : st.channels;
         st.prompt = fresh?.prompt ?? st.prompt;
         st.history = Array.isArray(fresh?.history) ? fresh.history : [];
         st.plan = Object.fromEntries(st.channels.map((c) => [c.id, c.name]));
-        ctx.toast(`Undo complete: ${res.applied ?? 0} channel${res.applied === 1 ? '' : 's'} restored${res.skipped ? ` · ${res.skipped} skipped` : ''}.`, res.failed ? 'info' : 'success');
+        ctx.toast(`Rollback complete: ${res.applied ?? 0} channel${res.applied === 1 ? '' : 's'} restored${res.skipped ? ` · ${res.skipped} skipped` : ''}.`, res.failed ? 'info' : 'success');
       } catch (error) {
         ctx.toast(error.message, 'error');
       }
       ctx.refresh();
     };
+    const lastActiveRename = st.history.find((entry) => !entry.undoneAt);
     const historyGroup = group(
-      'Undo history',
-      'The last 10 bulk renames in this server. Undo restores the exact previous names where the channel has not been renamed again.',
+      'Rollback / Undo history',
+      'The last 10 bulk renames in this server. Rollback restores the exact previous names where the channel has not been renamed again.',
+      h('div', { class: 'action-row', style: { marginBottom: '10px' } },
+        button(lastActiveRename ? `Roll back last bulk rename (#${lastActiveRename.id})` : 'Nothing to roll back', {
+          kind: 'secondary',
+          icon: 'rotate-ccw',
+          disabled: !lastActiveRename || st.applying || !st.canRename || !st.botCanRename,
+          onclick: () => lastActiveRename && undo(lastActiveRename.id),
+        })),
       st.history.length === 0
         ? h('p', { class: 'empty' }, 'No bulk renames yet.')
         : h('div', { class: 'table-wrap' },
@@ -357,7 +452,7 @@ export const renamerPage = {
               h('td', null, entry.actorName || 'Staff'),
               h('td', { class: 'num' }, number((entry.changes ?? []).length)),
               h('td', null, entry.undoneAt ? h('span', { class: 'badge badge-muted' }, `Undone ${new Date(entry.undoneAt).toLocaleString()}`) : h('span', { class: 'badge badge-success' }, 'Active')),
-              h('td', null, !entry.undoneAt && button('Undo', { kind: 'ghost', small: true, icon: 'rotate-ccw', disabled: st.applying || !st.canRename || !st.botCanRename, onclick: () => undo(entry.id) }))))))),
+              h('td', null, !entry.undoneAt && button('Rollback', { kind: 'ghost', small: true, icon: 'rotate-ccw', title: 'Undo this bulk rename', disabled: st.applying || !st.canRename || !st.botCanRename, onclick: () => undo(entry.id) }))))))),
     );
 
     validatePlan();

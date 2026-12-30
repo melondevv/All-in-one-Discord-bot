@@ -2035,6 +2035,7 @@ await test('bulk renamer: prompt, parser, ordered inventory and apply/undo', asy
   const prompt = r.buildRenamePrompt('Theme Test', inventory);
   assert.match(prompt, /100000000000000961 \| Category \| Info/);
   assert.match(prompt, /100000000000000962 \| Text in Info \| general/);
+  assert.match(prompt, /ONE plain copyable markdown code block/);
 
   // Apply two renames, skip one unchanged, report one failure, then undo.
   mkChannel.calls = [];

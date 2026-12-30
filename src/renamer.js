@@ -92,7 +92,8 @@ export function buildRenamePrompt(guildName, channels) {
     '- You may use matching emoji, prefixes and separators like "・" or "┃" to create one cohesive theme.',
     '- Do not use @everyone or @here.',
     '',
-    'Return ONLY one line per item in this exact format, with no explanations or numbering:',
+    'Put your final answer in ONE plain copyable markdown code block and nothing else outside it.',
+    'Inside the code block, return ONLY one line per item in this exact format, with no explanations, numbering, bullets, slashes or extra lines:',
     '<channelId> | <new name>',
     '',
     'Items:',
@@ -147,7 +148,7 @@ export function parseRenamePlan(text) {
   for (const lineRaw of raw.split(/\r?\n/)) {
     const line = lineRaw.trim().replace(/^[-*•]\s+/, '');
     if (!line) continue;
-    const match = /^[`"']?(\d{17,20})[`"']?\s*(?:\||=>|->|—|–|:|=|\t|,)\s*(.+)$/.exec(line);
+    const match = /^\/?[`"']?(\d{17,20})[`"']?\s*(?:\||=>|->|—|–|:|=|\t|,)\s*(.+)$/.exec(line);
     if (!match) continue;
     const name = match[2].trim().replace(/^`+|`+$/g, '').trim();
     entries.push({ id: match[1], name });
