@@ -79,6 +79,18 @@ test('Every icon name exists in src/icons.js', () => {
   assert.deepEqual(missing, [], `Unknown icon names not in src/icons.js: ${missing.join(', ')}`);
 });
 
+test('Ticket type editor supports no emoji, default emojis and a color picker', () => {
+  assert.match(source, /emptyLabel:\s*'No emoji'/);
+  assert.match(source, /typeEmojiButton\(ctx,\s*`\$\{base\}\.emoji`\)/);
+  assert.match(source, /color\(ctx,\s*`\$\{base\}\.color`/);
+  assert.match(source, /ticketTypeColor\(firstType\)/, 'opening ticket preview uses the type accent color');
+  assert.match(uiSource, /const UNICODE_EMOJI_GROUPS = \[/);
+  assert.match(uiSource, /emptyLabel = 'Use the default'/);
+  assert.match(uiSource, /class: 'picker-item picker-unicode'/);
+  assert.match(uiSource, /style: b\.color \? \{ background: b\.color \} : undefined/);
+  assert.doesNotMatch(source, /idx === 0 \? ctx\.e\('ticket'\)/, 'no fake default emoji in previews');
+});
+
 test('Strict CSP: no innerHTML, eval, new Function, or inline style attributes', () => {
   const forbidden = [
     [/\binnerHTML\b/, 'innerHTML'],

@@ -2,7 +2,7 @@
 // an in-dashboard Discord-styled transcript viewer.
 // Strict CSP: plain ES module importing only from /ui.js, DOM via h(), styles via CSSOM only.
 import {
-  ago, alert, button, channelOptions, count, dcEmpty, discord, duration, emoji, fid, fill,
+  ago, alert, button, channelOptions, color, count, dcEmpty, discord, duration, emoji, fid, fill,
   group, h, icon, md, message, multi, number, pickEmoji, roleOptions, segmented, select, text, toggle,
 } from '/ui.js';
 
@@ -22,6 +22,40 @@ const BUTTON_STYLES = [
   { value: 'success', label: 'Green (Success)' },
   { value: 'danger', label: 'Red (Danger)' },
 ];
+const BUTTON_STYLE_HEX = {
+  primary: '#5865f2',
+  secondary: '#4e5058',
+  success: '#248046',
+  danger: '#da373c',
+};
+
+function nearestButtonStyle(color) {
+  const match = /^#([0-9a-f]{6})$/i.exec(String(color ?? '').trim());
+  if (!match) return null;
+  const raw = match[1];
+  const rgb = [0, 2, 4].map((offset) => Number.parseInt(raw.slice(offset, offset + 2), 16));
+  let best = 'primary';
+  let bestDistance = Infinity;
+  for (const [name, hex] of Object.entries(BUTTON_STYLE_HEX)) {
+    const target = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+    const distance = rgb.reduce((sum, value, index) => sum + (value - target[index]) ** 2, 0);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = name;
+    }
+  }
+  return best;
+}
+
+function ticketButtonStyle(typeItem) {
+  const style = typeItem?.buttonStyle && BUTTON_STYLE_HEX[typeItem.buttonStyle] ? typeItem.buttonStyle : 'primary';
+  if (typeItem?.color) return nearestButtonStyle(typeItem.color) ?? style;
+  return style;
+}
+
+function ticketTypeColor(typeItem) {
+  return /^#[0-9a-f]{6}$/i.test(typeItem?.color ?? '') ? typeItem.color.toLowerCase() : null;
+}
 
 // ---- Small helpers --------------------------------------------------------------------------
 
@@ -106,6 +140,7 @@ function starterType(label = 'Support', description = '') {
     description,
     emoji: '',
     buttonStyle: 'primary',
+    color: null,
     category: null,
     supportRoles: [],
     message: '',
@@ -152,14 +187,28 @@ function typeEmojiButton(ctx, path) {
         type: 'button',
         class: 'emoji-pick',
         id,
-        'aria-label': value ? 'Change the emoji' : 'Pick an emoji',
+        'aria-label': value ? 'Change the emoji' : 'No emoji. Pick an emoji',
+        title: value ? 'Change the emoji' : 'No emoji',
         onclick: (e) => pickEmoji(e.currentTarget, {
-          title: 'Ticket category emoji',
+          title: 'Ticket type emoji',
+          emptyLabel: 'No emoji',
           serverEmojis: ctx.data.emojis,
           appEmojis: ctx.me.appEmojis,
           onPick: (code) => ctx.set(path, code, { refresh: true, focus: id }),
         }),
       }, value ? emoji(value) : icon('smile'))));
+}
+
+function typeColorControl(ctx, base, typeItem, isSelect) {
+  const fallback = isSelect
+    ? normalizeColor(ctx.color('primary'))
+    : (BUTTON_STYLE_HEX[typeItem?.buttonStyle] ?? BUTTON_STYLE_HEX.primary);
+  return color(ctx, `${base}.color`, isSelect ? 'Accent color' : 'Button color', null, fallback, {
+    compact: true,
+    title: isSelect
+      ? 'Pick any accent color. Discord dropdown options cannot be colored; it colors the opening ticket embed and shows in this preview.'
+      : 'Pick any button color. The preview uses it exactly; Discord uses the closest native button style.',
+  });
 }
 
 // ---- Ticket type editor (nested inside each panel) ------------------------------------------
@@ -254,16 +303,7 @@ function ticketTypeCard(ctx, panel, panelIndex, typeItem, typeIndex) {
         placeholder: 'Support',
         compact: true,
       }),
-      isSelect
-        ? text(ctx, `${base}.description`, 'Dropdown description', null, {
-          max: 100,
-          placeholder: 'Short note shown under the option',
-          compact: true,
-        })
-        : select(ctx, `${base}.buttonStyle`, 'Button color', null, BUTTON_STYLES, {
-          none: null,
-          compact: true,
-        }),
+      typeColorControl(ctx, base, typeItem, isSelect),
       typeEmojiButton(ctx, `${base}.emoji`),
       button(null, {
         kind: 'ghost',
@@ -286,6 +326,11 @@ function ticketTypeCard(ctx, panel, panelIndex, typeItem, typeIndex) {
         },
       })),
     isExpanded && h('div', { class: 'ticket-type-details' },
+      isSelect && text(ctx, `${base}.description`, 'Dropdown description', 'Shown under the option. Discord dropdown options cannot be colored; the accent color above tints the opening ticket embed when this type is picked.', {
+        max: 100,
+        placeholder: 'Short note shown under the option',
+      }),
+      !isSelect && select(ctx, `${base}.buttonStyle`, 'Fallback button style', 'Used when no custom color is picked. Discord buttons only support Blurple, Grey, Green and Red; a picked color previews exactly here and maps to the nearest native style when posted.', BUTTON_STYLES, { none: null, refresh: true }),
       select(ctx, `${base}.category`, 'Category override', 'Overrides the default ticket category for this type.', channelOptions(ctx.data, ['category']), { none: 'Use default category' }),
       multi(ctx, `${base}.supportRoles`, 'Support team override', 'Overrides the default support roles when left non-empty.', roleOptions(ctx.data), { max: 10 }),
       text(ctx, `${base}.message`, 'First message override', 'Leave empty to use the default first message.', {
@@ -313,7 +358,7 @@ function ticketTypeCard(ctx, panel, panelIndex, typeItem, typeIndex) {
 
 // ---- Discord preview helpers ----------------------------------------------------------------
 
-function discordSelectPreview(types, fallbackEmoji) {
+function discordSelectPreview(types) {
   const rows = types.length > 0 ? types : [starterType('Support', 'General help from our team')];
   return h('div', { class: 'dc-select-wrap' },
     h('div', { class: 'dc-select' },
@@ -321,7 +366,7 @@ function discordSelectPreview(types, fallbackEmoji) {
       icon('chevron-down', 'icon icon-xs')),
     h('div', { class: 'dc-select-menu' },
       rows.map((ty, idx) => h('div', { class: 'dc-select-opt' },
-        (ty.emoji || (idx === 0 && fallbackEmoji)) && emoji(ty.emoji || fallbackEmoji, 'dc-emoji'),
+        ty.emoji && emoji(ty.emoji, 'dc-emoji'),
         h('div', { class: 'dc-select-opt-text' },
           h('p', { class: 'dc-select-opt-label' }, ty.label?.trim() || `Category ${idx + 1}`),
           ty.description?.trim() && h('p', { class: 'dc-select-opt-desc' }, ty.description.trim()))))));
@@ -1012,8 +1057,9 @@ export const ticketsPage = {
         ? []
         : types.map((ty, idx) => ({
           label: ty.label?.trim() || `Category ${idx + 1}`,
-          emoji: ty.emoji || (idx === 0 ? ctx.e('ticket') : ''),
-          style: ty.buttonStyle || 'primary',
+          emoji: ty.emoji || '',
+          style: ticketButtonStyle(ty),
+          color: ticketTypeColor(ty),
         })),
       footnote: hasCustomPanel && panels.length > 1
         ? `Showing panel 1 of ${panels.length}`
@@ -1022,7 +1068,7 @@ export const ticketsPage = {
 
     if (isSelect) {
       const body = panelMsg.querySelector('.dc-body');
-      const selectNode = discordSelectPreview(types, ctx.e('ticket'));
+      const selectNode = discordSelectPreview(types);
       const foot = body?.querySelector('.dc-footnote');
       if (body && foot) body.insertBefore(selectNode, foot);
       else body?.append(selectNode);
@@ -1059,7 +1105,7 @@ export const ticketsPage = {
       where: { text: `#${chanName}` },
       content: `${me(ctx)}${staffMentions ? ` ${staffMentions}` : ''}`,
       embeds: [{
-        color: ctx.color('primary'),
+        color: ticketTypeColor(firstType) ?? ctx.color('primary'),
         title: `${ctx.e('ticket')} ${catLabel}`,
         text: fill(effectiveMsg, ctx.vars),
         fields,

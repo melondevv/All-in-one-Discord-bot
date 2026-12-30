@@ -33,6 +33,31 @@ const BUTTON_STYLES = {
   success: ButtonStyle.Success,
   danger: ButtonStyle.Danger,
 };
+const BUTTON_STYLE_HEX = {
+  primary: '#5865f2',
+  secondary: '#4e5058',
+  success: '#248046',
+  danger: '#da373c',
+};
+
+// Discord buttons only support four native styles. Pick the nearest one for a custom picked color.
+export function buttonStyleForColor(color) {
+  const match = /^#([0-9a-f]{6})$/i.exec(String(color ?? '').trim());
+  if (!match) return null;
+  const raw = match[1];
+  const rgb = [0, 2, 4].map((offset) => Number.parseInt(raw.slice(offset, offset + 2), 16));
+  let best = 'primary';
+  let bestDistance = Infinity;
+  for (const [name, hex] of Object.entries(BUTTON_STYLE_HEX)) {
+    const target = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+    const distance = rgb.reduce((sum, value, index) => sum + (value - target[index]) ** 2, 0);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = name;
+    }
+  }
+  return best;
+}
 
 const ticketFor = (channelId) => sql('SELECT * FROM tickets WHERE channel_id = ?').get(channelId);
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
@@ -240,10 +265,11 @@ export function buildPanelPayload(guildId, panel, panelIndex = 0) {
     row = new ActionRowBuilder().addComponents(menu);
   } else {
     const buttons = types.map((type, typeIndex) => {
+      const styleName = type.color ? (buttonStyleForColor(type.color) ?? type.buttonStyle) : type.buttonStyle;
       const btn = new ButtonBuilder()
         .setCustomId(`ticket:open:${panelIndex}:${typeIndex}`)
         .setLabel(String(type.label).trim().slice(0, 80))
-        .setStyle(BUTTON_STYLES[type.buttonStyle] ?? ButtonStyle.Primary);
+        .setStyle(BUTTON_STYLES[styleName] ?? ButtonStyle.Primary);
       if (type.emoji && String(type.emoji).trim()) {
         btn.setEmoji(String(type.emoji).trim());
       }
@@ -390,6 +416,7 @@ async function createTicketChannel(interaction, { type = null, answers = [] } = 
     content: [`${user}`, ...supportRoles.map((id) => `<@&${id}>`)].join(' '),
     embeds: [
       embed(t, {
+        color: /^#[0-9a-f]{6}$/i.test(type?.color ?? '') ? type.color : undefined,
         title: `${t.e('ticket')} ${categoryName ? `${categoryName} ticket` : 'Ticket'}`,
         text: fill(openingTemplate, memberVars(member)),
         fields,

@@ -401,6 +401,7 @@ textarea.input { min-height: 84px; line-height: 1.5; resize: vertical; }
 .picker-item { display: grid; place-items: center; aspect-ratio: 1; padding: 4px; border: 0; background: none; cursor: pointer; }
 .picker-item:hover { background: var(--raise); }
 .picker-item img { width: 26px; height: 26px; object-fit: contain; }
+.picker-item.picker-unicode { font-size: 22px; line-height: 1; font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; }
 .picker-empty { color: var(--stone); font-size: 13px; }
 .picker-foot { display: flex; gap: 8px; }
 .picker-error { color: var(--flesh-lite); font-size: 13px; }
@@ -603,6 +604,7 @@ textarea.input { min-height: 84px; line-height: 1.5; resize: vertical; }
 .ticket-type-card { border: 1px solid var(--line); background: var(--void); }
 .ticket-type-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto auto; align-items: end; gap: 10px; padding: 12px 14px; }
 .ticket-type-row .select { width: 100%; max-width: none; }
+.ticket-type-row .color-control { flex-wrap: wrap; }
 .ticket-type-toggle-row { padding: 0 10px 10px; }
 .ticket-type-details { border-top: 1px solid var(--line); background: var(--panel); }
 .ticket-type-details > * + * { border-top: 1px solid var(--line-soft); }

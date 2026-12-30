@@ -229,12 +229,12 @@ export function words(ctx, path, label, hint, { placeholder, rows = 4 } = {}) {
 }
 
 // A color: native picker plus hex text. Empty means "use the default", shown as the placeholder.
-export function color(ctx, path, label, hint, fallback) {
+export function color(ctx, path, label, hint, fallback, { compact, stacked, title } = {}) {
   const id = ctx.label(path, label);
   const value = ctx.get(path);
   let picker;
   let reset;
-  const hex = h('input', { class: 'input mono input-hex', id, value: value ?? '', placeholder: fallback, maxlength: 7, pattern: '#[0-9a-fA-F]{6}', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': hintId(id, hint),
+  const hex = h('input', { class: 'input mono input-hex', id, value: value ?? '', placeholder: fallback, maxlength: 7, pattern: '#[0-9a-fA-F]{6}', spellcheck: 'false', autocomplete: 'off', title, 'aria-describedby': hintId(id, hint),
     oninput: (e) => {
       const v = e.target.value.trim();
       if (v === '') {
@@ -246,14 +246,14 @@ export function color(ctx, path, label, hint, fallback) {
       }
       reset.disabled = v === '';
     } });
-  picker = h('input', { type: 'color', class: 'swatch', value: value ?? fallback, 'aria-label': `${label}: pick a color`,
+  picker = h('input', { type: 'color', class: 'swatch', value: value ?? fallback, title, 'aria-label': `${label}: pick a color`,
     oninput: (e) => {
       hex.value = e.target.value;
       reset.disabled = false;
       ctx.set(path, e.target.value);
     } });
   reset = button('Default', { kind: 'ghost', small: true, disabled: value === null, title: `Back to ${fallback}`, onclick: () => ctx.set(path, null, { refresh: true, focus: id }) });
-  return field({ id, label, hint, control: h('div', { class: 'color-control' }, picker, hex, reset) });
+  return field({ id, label, hint, compact, stacked, control: h('div', { class: 'color-control' }, picker, hex, reset) });
 }
 
 export const group = (title, intro, ...fields) => h('section', { class: 'group' },
@@ -288,8 +288,42 @@ export const roleOptions = (data, { assignable = false } = {}) => data.roles.map
 
 // ---- Emoji picker ---------------------------------------------------------------------------
 
+// Common default Discord (Unicode) emojis, grouped and searchable by keyword.
+const UNICODE_EMOJI_GROUPS = [
+  ['Smileys & people', [
+    ['😀', 'grin happy smile'], ['😃', 'smile happy'], ['😄', 'laugh happy'], ['😁', 'grin'], ['😆', 'laugh'], ['😅', 'sweat laugh'],
+    ['😂', 'cry laugh lol'], ['🤣', 'rofl laugh'], ['😊', 'blush happy'], ['😇', 'angel'], ['🙂', 'smile'], ['😉', 'wink'], ['😍', 'love heart eyes'],
+    ['🥰', 'love hearts'], ['😘', 'kiss'], ['😋', 'yum'], ['😜', 'wink tongue'], ['🤪', 'crazy'], ['🤨', 'raised brow'], ['🧐', 'monocle'],
+    ['🤓', 'nerd'], ['😎', 'cool sunglasses'], ['🥳', 'party celebrate'], ['😏', 'smirk'], ['😒', 'meh'], ['😞', 'sad'], ['😔', 'pensive'],
+    ['😟', 'worried'], ['😕', 'confused'], ['🙁', 'slight frown'], ['😣', 'persevere'], ['😖', 'confounded'], ['😫', 'tired'], ['😩', 'weary'],
+    ['🥺', 'pleading puppy'], ['😢', 'cry sad'], ['😭', 'sob cry'], ['😤', 'triumph huff'], ['😠', 'angry'], ['😡', 'rage mad'], ['🤯', 'explode mind blown'],
+    ['😳', 'flushed'], ['🥵', 'hot'], ['🥶', 'cold'], ['😬', 'grimace'], ['😱', 'scream'], ['😨', 'fear'], ['😰', 'anxious'], ['😥', 'disappointed'],
+    ['🤗', 'hug'], ['🤔', 'think'], ['🤭', 'oops'], ['🤫', 'shush'], ['😐', 'neutral'], ['😑', 'expressionless'], ['😶', 'no mouth'], ['🙄', 'eye roll'],
+    ['😴', 'sleep'], ['😵', 'dizzy'], ['🤐', 'zipper'], ['🤢', 'nauseated'], ['🤮', 'vomit'], ['🤧', 'sneeze'], ['😷', 'mask'], ['🤒', 'sick'],
+    ['👍', 'thumbs up yes like'], ['👎', 'thumbs down no dislike'], ['👌', 'ok'], ['✌️', 'peace victory'], ['🤞', 'fingers crossed'], ['🤟', 'love you'],
+    ['🤘', 'rock'], ['🤙', 'call me'], ['👏', 'clap'], ['🙌', 'raise hands'], ['🙏', 'pray thanks please'], ['💪', 'strong muscle'], ['👀', 'eyes look'],
+    ['🫡', 'salute'], ['🧠', 'brain'], ['👑', 'crown king queen'], ['💀', 'skull dead'], ['👻', 'ghost boo'], ['🤖', 'robot bot'], ['🐱', 'cat'], ['🐶', 'dog'],
+  ]],
+  ['Symbols & hearts', [
+    ['❤️', 'heart love red'], ['🧡', 'orange heart'], ['💛', 'yellow heart'], ['💚', 'green heart'], ['💙', 'blue heart'], ['💜', 'purple heart'],
+    ['🖤', 'black heart'], ['🤍', 'white heart'], ['💔', 'broken heart'], ['✨', 'sparkles shiny'], ['⭐', 'star'], ['🌟', 'glow star'], ['🔥', 'fire hot lit'],
+    ['💯', '100 perfect'], ['✅', 'check yes done'], ['❌', 'x no cross'], ['⚠️', 'warning'], ['❗', 'exclamation'], ['❓', 'question'], ['➕', 'plus add'],
+    ['➖', 'minus'], ['✖️', 'multiply'], ['🔔', 'bell notify'], ['🔒', 'lock'], ['🔓', 'unlock'], ['📌', 'pin'], ['📎', 'paperclip'], ['🔗', 'link'],
+    ['📢', 'announce megaphone'], ['💬', 'message chat'], ['💭', 'thought'], ['🎉', 'party tada celebrate'], ['🎊', 'confetti'], ['🎁', 'gift present'],
+    ['🏆', 'trophy win'], ['🥇', 'gold medal'], ['🥈', 'silver medal'], ['🥉', 'bronze medal'], ['💎', 'gem diamond'], ['🪙', 'coin'], ['💰', 'money bag'],
+    ['🛡️', 'shield'], ['⚔️', 'swords'], ['🗡️', 'dagger'], ['🧪', 'test tube'], ['🧩', 'puzzle'], ['🚀', 'rocket'], ['✈️', 'plane'], ['🏠', 'house home'],
+    ['🏢', 'building office'], ['📁', 'folder'], ['📂', 'folder open'], ['📝', 'note write'], ['📖', 'book'], ['🔍', 'search magnify'], ['🔎', 'search'],
+  ]],
+  ['Food, nature & fun', [
+    ['🌸', 'flower cherry'], ['🌺', 'flower hibiscus'], ['🌻', 'sunflower'], ['🌈', 'rainbow'], ['☀️', 'sun'], ['🌙', 'moon night'],
+    ['⚡', 'lightning zap'], ['❄️', 'snowflake cold'], ['🍉', 'watermelon'], ['🍕', 'pizza'], ['🍔', 'burger'], ['🍟', 'fries'], ['🍎', 'apple'],
+    ['🍋', 'lemon'], ['☕', 'coffee'], ['🎮', 'gaming controller'], ['🎯', 'target dart'], ['🎵', 'music note'], ['🎧', 'headphones'], ['📱', 'phone'],
+    ['💻', 'laptop computer'], ['📷', 'camera'], ['🛒', 'cart shop'], ['🎈', 'balloon'], ['🎂', 'cake birthday'], ['🍿', 'popcorn'], ['🌊', 'wave water'],
+  ]],
+];
+
 let picker;
-export function pickEmoji(anchor, { title, serverEmojis = [], appEmojis = [], onPick }) {
+export function pickEmoji(anchor, { title, serverEmojis = [], appEmojis = [], onPick, emptyLabel = 'Use the default' }) {
   picker?.hidePopover?.();
   const error = h('p', { class: 'picker-error', role: 'alert', hidden: true });
   const choose = (code) => {
@@ -300,20 +334,30 @@ export function pickEmoji(anchor, { title, serverEmojis = [], appEmojis = [], on
     h('h3', { class: 'picker-title' }, name),
     h('div', { class: 'picker-grid' }, list.map((e) => h('button', { type: 'button', class: 'picker-item', title: `:${e.name}:`, 'aria-label': `:${e.name}:`, 'data-name': e.name.toLowerCase(), onclick: () => choose(e.code) },
       h('img', { src: e.url, alt: '', loading: 'lazy' })))));
+  const unicodeGroup = ([name, items]) => h('section', { class: 'picker-group' },
+    h('h3', { class: 'picker-title' }, name),
+    h('div', { class: 'picker-grid' }, items.map(([char, keywords]) => h('button', {
+      type: 'button',
+      class: 'picker-item picker-unicode',
+      title: keywords,
+      'aria-label': keywords,
+      'data-name': `${keywords} ${char}`.toLowerCase(),
+      onclick: () => choose(char),
+    }, char))));
   const scroll = h('div', { class: 'picker-scroll' },
     groupOf('This server', serverEmojis),
     groupOf('Bot emojis', appEmojis),
-    !serverEmojis.length && !appEmojis.length && h('p', { class: 'picker-empty' }, 'No custom emojis yet. Import the emoji pack, or paste any emoji below.'));
-  const search = h('input', { type: 'search', class: 'input', placeholder: 'Search by name', 'aria-label': 'Search emojis',
+    ...UNICODE_EMOJI_GROUPS.map(unicodeGroup));
+  const search = h('input', { type: 'search', class: 'input', placeholder: 'Search default and custom emojis', 'aria-label': 'Search emojis',
     oninput: () => {
       const q = search.value.trim().toLowerCase();
       for (const item of scroll.querySelectorAll('.picker-item')) item.hidden = q !== '' && !item.dataset.name.includes(q);
       for (const g of scroll.querySelectorAll('.picker-group')) g.hidden = !g.querySelector('.picker-item:not([hidden])');
     } });
-  const unicode = h('input', { class: 'input', placeholder: 'Or paste an emoji', maxlength: 32, 'aria-label': 'Emoji to use' });
+  const unicode = h('input', { class: 'input', placeholder: 'Or paste any emoji', maxlength: 32, 'aria-label': 'Emoji to use' });
   picker = h('div', { class: 'picker', popover: 'auto', role: 'dialog', 'aria-label': title },
     h('p', { class: 'picker-head' }, title),
-    (serverEmojis.length > 0 || appEmojis.length > 0) && search,
+    search,
     scroll,
     h('form', { class: 'picker-foot', onsubmit: (e) => {
       e.preventDefault();
@@ -327,7 +371,7 @@ export function pickEmoji(anchor, { title, serverEmojis = [], appEmojis = [], on
       choose(v);
     } }, unicode, button('Use', { type: 'submit', small: true })),
     error,
-    button('Use the default', { kind: 'ghost', small: true, onclick: () => choose('') }));
+    button(emptyLabel, { kind: 'ghost', small: true, onclick: () => choose('') }));
   picker.addEventListener('toggle', (e) => {
     if (e.newState !== 'closed') return;
     e.target.remove();
@@ -410,7 +454,10 @@ export function message({ author, names, where, content, embeds = [], attachment
         content && h('div', { class: 'dc-content' }, md(content, names)),
         embeds.map((e) => embedNode(e, names)),
         attachments.map((a) => h('img', { class: 'dc-attachment', src: a.url, alt: a.alt ?? '' })),
-        buttons.length > 0 && h('div', { class: 'dc-actions' }, buttons.map((b) => h('span', { class: `dc-button dc-${b.style ?? 'secondary'}` }, b.emoji && emoji(b.emoji, 'dc-emoji'), b.label, b.link && icon('external-link', 'icon icon-xs')))),
+        buttons.length > 0 && h('div', { class: 'dc-actions' }, buttons.map((b) => h('span', {
+          class: `dc-button dc-${b.style ?? 'secondary'}`,
+          style: b.color ? { background: b.color } : undefined,
+        }, b.emoji && emoji(b.emoji, 'dc-emoji'), b.label, b.link && icon('external-link', 'icon icon-xs')))),
         select && selectNode(select),
         thread && h('p', { class: 'dc-thread' }, icon('messages-square', 'icon icon-xs'), h('span', { class: 'dc-thread-name' }, thread.name), h('span', { class: 'dc-thread-meta' }, thread.meta)),
         reactions.length > 0 && h('div', { class: 'dc-reactions' }, reactions.map((r) => h('span', { class: 'dc-reaction' }, emoji(r.emoji, 'dc-emoji'), h('span', null, String(r.count))))),

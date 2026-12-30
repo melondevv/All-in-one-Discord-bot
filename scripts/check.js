@@ -63,6 +63,13 @@ await test('settings: defaults, partial updates and validation', () => {
   assert.throws(() => settings.patchGuild(id, JSON.parse('{"__proto__": {"x": 1}}')), /not a setting/);
   assert.throws(() => settings.patchGuild(id, { welcome: { channel: 'abc' } }), /Discord ID/);
   assert.throws(() => settings.patchGuild(id, { appearance: { emojis: { success: '@everyone' } } }), /emoji/);
+  const ticketPanels = settings.patchGuild(id, {
+    tickets: { panels: [{ title: 'Help', types: [{ label: 'Custom', color: '#A1B2C3' }, { label: 'No color', color: null }, { label: 'Default' }] }] },
+  });
+  assert.equal(ticketPanels.tickets.panels[0].types[0].color, '#a1b2c3');
+  assert.equal(ticketPanels.tickets.panels[0].types[1].color, null);
+  assert.equal(ticketPanels.tickets.panels[0].types[2].color, null);
+  assert.throws(() => settings.patchGuild(id, { tickets: { panels: [{ title: 'Help', types: [{ label: 'Bad', color: 'red' }] }] } }), /must be a hex color/);
   assert.throws(() => settings.patchGuild(id, { autoresponder: { rules: [{ trigger: ' ', response: 'x' }] } }), /cannot be empty/);
   assert.throws(() => { next.automod.mentions = 1; }, TypeError, 'settings are frozen');
   assert.equal(settings.getGuild(id).automod.mentions, 8, 'saved to the database');
@@ -1809,6 +1816,11 @@ await test('tickets v1.8 upgrades: tags, priority, response stats and transcript
   const ticketsFeature = await import('../src/features/tickets.js');
   const store = await import('../src/ticket-store.js');
   assert.equal(ticketsFeature.normalizeTicketTag('  Bug Report!! '), 'bug report');
+  assert.equal(ticketsFeature.buttonStyleForColor('#ff0000'), 'danger');
+  assert.equal(ticketsFeature.buttonStyleForColor('#00ff00'), 'success');
+  assert.equal(ticketsFeature.buttonStyleForColor('#0000ff'), 'primary');
+  assert.equal(ticketsFeature.buttonStyleForColor('#777777'), 'secondary');
+  assert.equal(ticketsFeature.buttonStyleForColor('not-a-color'), null);
   const ticket = { created_at: 1000, user_id: 'u1', claimed_by: 's1', category_name: null };
   const messages = [
     { author: { id: 'u1', username: 'user' }, createdTimestamp: 1200 },

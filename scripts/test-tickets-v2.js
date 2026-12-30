@@ -554,17 +554,22 @@ try {
         { label: 'Billing', description: 'Invoices & refunds', emoji: '💳', buttonStyle: 'success' },
         { label: 'Report', emoji: '🚨', buttonStyle: 'danger' },
         { label: 'Other', buttonStyle: 'secondary' },
+        { label: 'Custom color', emoji: '', color: '#00aa00' },
       ],
     };
     const btnPayload = ticketsMod.buildPanelPayload(guild.id, btnPanel, 2);
     const btnRow = btnPayload.components[0].toJSON();
-    assert.equal(btnRow.components.length, 4);
+    assert.equal(btnRow.components.length, 5);
     assert.equal(btnRow.components[0].custom_id, 'ticket:open:2:0');
     assert.equal(btnRow.components[0].style, ButtonStyle.Primary);
+    assert.equal(btnRow.components[0].emoji.name, '💬');
     assert.equal(btnRow.components[1].custom_id, 'ticket:open:2:1');
     assert.equal(btnRow.components[1].style, ButtonStyle.Success);
     assert.equal(btnRow.components[2].style, ButtonStyle.Danger);
     assert.equal(btnRow.components[3].style, ButtonStyle.Secondary);
+    assert.equal(btnRow.components[3].emoji, undefined, 'no emoji sends none');
+    assert.equal(btnRow.components[4].style, ButtonStyle.Success, 'custom colors map to the nearest native style');
+    assert.equal(btnRow.components[4].emoji, undefined, 'empty emoji sends none');
 
     // Select dropdown style
     const selPanel = {
@@ -585,6 +590,8 @@ try {
     assert.equal(selRow.components[0].options.length, 2);
     assert.equal(selRow.components[0].options[0].value, '0');
     assert.equal(selRow.components[0].options[0].description, 'Report an issue');
+    assert.equal(selRow.components[0].options[0].emoji.name, '🐛');
+    assert.equal(selRow.components[0].options[1].emoji, undefined, 'no emoji sends none in dropdowns');
     assert.equal(selRow.components[1], undefined);
 
     // publishTicketPanel: send fresh -> edit existing -> fallback fresh when deleted
@@ -669,6 +676,7 @@ try {
                 description: 'Payments & invoices',
                 emoji: '💳',
                 buttonStyle: 'success',
+                color: '#123456',
                 category: billingCat.id,
                 supportRoles: [billingRoleId],
                 message: 'Welcome to Billing, {user}!',
@@ -714,6 +722,7 @@ try {
     const openingEmbed = ticketCh.sent[0].payload.embeds[0].toJSON();
     assert.match(openingEmbed.title, /Billing ticket/);
     assert.match(openingEmbed.description, /Welcome to Billing/);
+    assert.equal(openingEmbed.color, Number.parseInt('123456', 16), 'ticket embed uses the type accent color');
     assert.equal(openingEmbed.fields.find((f) => f.name === 'Status').value, 'Unclaimed');
     assert.equal(openingEmbed.fields.find((f) => f.name === 'Order ID').value, 'ORD-777');
     assert.equal(ticketCh.sent[0].payload.components[0].toJSON().components[0].custom_id, 'ticket:claim');
@@ -733,6 +742,7 @@ try {
     const openingRecord = ticketCh.storedMessages.get(ticketRow.panel_message_id);
     assert.equal(openingRecord.edits.length, 1);
     const claimedEmbed = openingRecord.embeds[0].toJSON();
+    assert.equal(claimedEmbed.color, Number.parseInt('123456', 16), 'claims keep the type accent color');
     assert.equal(claimedEmbed.fields.find((f) => f.name === 'Claimed by').value, `<@${billingStaff.id}>`);
     assert.equal(openingRecord.components[0].toJSON().components[0].custom_id, 'ticket:unclaim');
 

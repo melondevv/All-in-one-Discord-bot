@@ -39,8 +39,8 @@ export function theme(guildId) {
 }
 
 // Builds an embed in the theme. `footer: true` adds the brand footer.
-export function embed(t, { tone = 'primary', title, text, fields, footer, thumbnail, image, author, url } = {}) {
-  const e = new EmbedBuilder().setColor(t.colors[tone]);
+export function embed(t, { tone = 'primary', color, title, text, fields, footer, thumbnail, image, author, url } = {}) {
+  const e = new EmbedBuilder().setColor(color || t.colors[tone]);
   if (title) e.setTitle(title);
   if (url) e.setURL(url);
   if (text) e.setDescription(text);

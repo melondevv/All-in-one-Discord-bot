@@ -372,6 +372,7 @@ export const guildSchema = {
             description: S.str('', 100),
             emoji: S.emoji(),
             buttonStyle: S.pick('primary', ['primary', 'secondary', 'success', 'danger']),
+            color: S.color(),
             category: S.id(),
             supportRoles: S.ids(10),
             message: S.str('', 2000),
