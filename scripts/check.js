@@ -1805,6 +1805,194 @@ await test('partnerships: module off by default, invite validation, ping rules a
   assert.equal(p.isPartnershipStaff(member, { staffRoles: ['100000000000000906'] }), false);
 });
 
+await test('tickets v1.8 upgrades: tags, priority, response stats and transcript fields', async () => {
+  const ticketsFeature = await import('../src/features/tickets.js');
+  const store = await import('../src/ticket-store.js');
+  assert.equal(ticketsFeature.normalizeTicketTag('  Bug Report!! '), 'bug report');
+  const ticket = { created_at: 1000, user_id: 'u1', claimed_by: 's1', category_name: null };
+  const messages = [
+    { author: { id: 'u1', username: 'user' }, createdTimestamp: 1200 },
+    { author: { id: 'bot', username: 'bot', bot: true }, createdTimestamp: 1500 },
+    { author: { id: 's1', username: 'mod' }, createdTimestamp: 2500 },
+    { author: { id: 's2', username: 'other' }, createdTimestamp: 3000 },
+  ];
+  const first = ticketsFeature.computeFirstStaffResponse(ticket, messages, new Set(['s1', 's2']));
+  assert.deepEqual(first, { ms: 1500, id: 's1', name: 'mod' });
+  assert.equal(ticketsFeature.computeFirstStaffResponse(ticket, messages.slice(0, 2), new Set()).ms, null);
+
+  const gid = '100000000000000920';
+  const saved = store.saveTranscript({
+    guildId: gid,
+    channelId: '100000000000000921',
+    channelName: 'billing-test',
+    categoryName: 'Billing',
+    userId: 'u1',
+    username: 'alice',
+    claimedBy: 's1',
+    claimedByName: 'mod1',
+    closedBy: 's1',
+    closedByName: 'mod1',
+    openedAt: 1000,
+    closedAt: 5000,
+    priority: 'urgent',
+    tags: ['vip', 'billing'],
+    firstResponseMs: 1234,
+    firstResponseBy: 's1',
+    firstResponderName: 'mod1',
+    answers: [],
+    messages: [],
+  });
+  const fetched = store.getTranscript(gid, saved.id);
+  assert.equal(fetched.priority, 'urgent');
+  assert.deepEqual(fetched.tags, ['vip', 'billing']);
+  assert.equal(fetched.firstResponseMs, 1234);
+  assert.equal(fetched.firstResponderName, 'mod1');
+  const listed = store.listTranscripts(gid, { q: 'vip' });
+  assert.equal(listed.total, 1, 'transcripts can be searched by tag');
+  assert.equal(listed.stats.avgResponseMs, 1234);
+  assert.equal(listed.stats.staffStats[0].id, 's1');
+  assert.equal(listed.stats.staffStats[0].avgResponseMs, 1234);
+  assert.equal(listed.stats.staffStats[0].avgResolutionMs, 4000);
+});
+
+await test('moderation tools: cleaner filters, ghost mentions, keyword matching and inactive report', async () => {
+  const { PermissionFlagsBits: P } = await import('discord.js');
+  const mt = await import('../src/modtools.js');
+  assert.equal(mt.parseTimeFilter('2026-01-01', 'after'), Date.parse('2026-01-01'));
+  assert.ok(mt.parseTimeFilter('175000000000000000', 'before') > 0);
+  assert.throws(() => mt.compileRegex('('), /not valid/);
+  const msg = { author: { id: 'u1', bot: false }, content: 'Hello SCAM world', createdTimestamp: 5000, pinned: false };
+  assert.equal(mt.matchesCleanFilters(msg, { contains: 'scam' }), true);
+  assert.equal(mt.matchesCleanFilters(msg, { regex: /scam/i }), true);
+  assert.equal(mt.matchesCleanFilters(msg, { regex: /nothing/ }), false);
+  assert.equal(mt.matchesCleanFilters(msg, { user: 'u1' }), true);
+  assert.equal(mt.matchesCleanFilters(msg, { user: 'u2' }), false);
+  assert.equal(mt.matchesCleanFilters(msg, { onlyBots: true }), false);
+  assert.equal(mt.matchesCleanFilters(msg, { onlyHumans: true }), true);
+  assert.equal(mt.matchesCleanFilters(msg, { beforeTs: 5001 }), true);
+  assert.equal(mt.matchesCleanFilters(msg, { beforeTs: 5000 }), false);
+  assert.equal(mt.matchesCleanFilters(msg, { afterTs: 4999 }), true);
+  assert.equal(mt.matchesCleanFilters(msg, { afterTs: 5000 }), false);
+  assert.deepEqual(mt.removedMentionTokens('hey <@123456789012345678> @here', 'hey'), ['<@123456789012345678>', '@here']);
+  assert.equal(mt.keywordMatches('Free NITRO here', 'nitro'), true);
+  assert.equal(mt.keywordMatches('hello', 'nitro'), false);
+  assert.match(mt.formatMentionTokens(['@here', '<@&123456789012345678>']), /@here/);
+
+  const gid = '100000000000000930';
+  const now = Date.now();
+  mt.recordMemberActivity(gid, 'active', 'message', now - 1000);
+  const old = now - 100 * 86_400_000;
+  const fakeMember = (id, name, joined) => ({ id, displayName: name, joinedTimestamp: joined, user: { username: name, bot: false }, roles: { cache: new Map() } });
+  const fakeGuild = {
+    id: gid,
+    members: {
+      fetch: async () => new Map([
+        ['inactive', fakeMember('inactive', 'Inactive', old)],
+        ['active', fakeMember('active', 'Active', old)],
+        ['newbie', fakeMember('newbie', 'Newbie', now - 2 * 86_400_000)],
+        ['bot', { id: 'bot', displayName: 'Bot', joinedTimestamp: old, user: { username: 'Bot', bot: true }, roles: { cache: new Map() } }],
+      ]),
+    },
+  };
+  const report = await mt.findInactiveMembers(fakeGuild, 30, { limit: 10 });
+  assert.deepEqual(report.members.map((m) => m.id), ['inactive']);
+  assert.equal(report.members[0].neverTracked, true);
+  assert.equal(mt.getMemberActivity(gid, 'active').lastActivityAt > 0, true);
+  assert.equal(settings.MODULES.modtools.on, true);
+  assert.equal(Boolean(P.ManageMessages), true);
+});
+
+await test('new year countdown and midnight announcements', async () => {
+  const ny = await import('../src/features/newyear.js');
+  assert.equal(ny.validTimeZone('America/New_York'), true);
+  assert.equal(ny.validTimeZone('Not/AZone'), false);
+  assert.equal(ny.validTimeZone(''), false);
+  const countdownClock = ny.zonedClock('UTC', new Date('2026-12-31T23:55:00Z'));
+  const countdown = ny.evaluateNewYear(countdownClock, { countdownMinutes: 10 });
+  assert.equal(countdown.kind, 'countdown');
+  assert.equal(countdown.year, 2027);
+  assert.match(countdown.countdown, /5 minutes/);
+  const midnightClock = ny.zonedClock('UTC', new Date('2027-01-01T00:01:00Z'));
+  const midnight = ny.evaluateNewYear(midnightClock, { countdownMinutes: 10 });
+  assert.equal(midnight.kind, 'midnight');
+  assert.equal(midnight.year, 2027);
+  assert.equal(ny.evaluateNewYear(ny.zonedClock('UTC', new Date('2026-12-31T22:00:00Z')), { countdownMinutes: 10 }), null);
+  const payload = ny.buildNewYearPayload('100000000000000940', { name: 'My Server' }, {
+    role: '100000000000000941',
+    message: 'Happy {year} {server}!',
+    countdownMessage: '{countdown} until {year}!',
+  }, midnight);
+  assert.equal(payload.content, '<@&100000000000000941>');
+  assert.match(payload.embeds[0].toJSON().description, /Happy 2027 My Server!/);
+
+  const nyGid = '100000000000000942';
+  const channelId = '100000000000000943';
+  settings.patchGuild(nyGid, {
+    modules: { newyear: true },
+    newyear: { channel: channelId, timezone: 'UTC', role: null, message: 'Happy {year} {server}!', countdownMinutes: 10, countdownMessage: '{countdown} until {year}!' },
+  });
+  const sent = [];
+  const channel = { isTextBased: () => true, send: async (p) => { sent.push(p); return { id: '1' }; } };
+  const fakeClient = { guilds: { cache: new Map([[nyGid, { id: nyGid, name: 'NY Guild', channels: { cache: new Map([[channelId, channel]]) } }]]) } };
+  const when = new Date('2026-12-31T23:55:00Z');
+  assert.equal(await ny.runNewYearTick(fakeClient, when), 1);
+  assert.equal(sent.length, 1);
+  assert.equal(await ny.runNewYearTick(fakeClient, when), 0, 'same year countdown posts only once');
+  assert.match(sent[0].embeds[0].toJSON().description, /until 2027/);
+});
+
+await test('mass DM broadcasts: audience filters, opt-outs, queue and cancel', async () => {
+  const bc = await import('../src/broadcasts.js');
+  const roleA = '100000000000000951';
+  const roleB = '100000000000000952';
+  const input = bc.validateBroadcastInput({ title: 'Event', content: 'Hi all', embedTitle: 'Event', embedText: 'Details', filters: { roleIds: [roleA] } });
+  assert.equal(input.title, 'Event');
+  assert.deepEqual(input.filters.roleIds, [roleA]);
+  assert.throws(() => bc.validateBroadcastInput({}), /Write a message/);
+  const payload = bc.buildBroadcastPayload(input, '100000000000000950');
+  assert.equal(payload.content, 'Hi all');
+  assert.equal(payload.embeds[0].title, 'Event');
+  assert.deepEqual(payload.allowedMentions, { parse: [] });
+
+  const gid = '100000000000000950';
+  const member = (id, name, roles = [], joined = Date.now() - 100 * 86_400_000, bot = false) => ({
+    id, displayName: name, joinedTimestamp: joined, user: { id, username: name, bot }, roles: { cache: new Map(roles.map((r) => [r, {}])) },
+  });
+  const guild = {
+    id: gid,
+    members: { fetch: async () => new Map([
+      ['u1', member('u1', 'One', [roleA])],
+      ['u2', member('u2', 'Two', [roleB])],
+      ['u3', member('u3', 'Three', [roleA])],
+      ['bot', member('bot', 'Bot', [roleA], Date.now() - 100 * 86_400_000, true)],
+    ]) },
+  };
+  bc.setBroadcastOptOut(gid, 'u3', true);
+  assert.equal(bc.isBroadcastOptedOut(gid, 'u3'), true);
+  const preview = await bc.previewBroadcast(guild, { roleIds: [roleA] });
+  assert.equal(preview.count, 1);
+  assert.equal(preview.sample[0].id, 'u1');
+
+  const job = await bc.createBroadcastJob(guild, { id: 'admin', username: 'admin', displayName: 'Admin' }, { title: 'All', content: 'Hello', filters: {} });
+  assert.equal(job.status, 'running');
+  assert.equal(job.total, 2, 'u1 and u2 are queued; bot and opted-out u3 are skipped');
+  const delivered = [];
+  const fakeClient = { users: { fetch: async (id) => ({ send: async (p) => { if (id === 'u2') throw new Error('DMs closed'); delivered.push({ id, p }); } }) } };
+  let steps = 0;
+  while (await bc.stepBroadcastQueue(fakeClient) && steps < 10) steps += 1;
+  const done = bc.getBroadcastJob(gid, job.id);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.sent, 1, 'u1 sent');
+  assert.equal(done.failed, 1, 'u2 failed');
+  assert.equal(done.skipped, 0, 'opted-out members were not queued');
+  assert.equal(delivered.length, 1);
+
+  const second = await bc.createBroadcastJob(guild, { id: 'admin', username: 'admin' }, { title: 'Cancel me', content: 'Stop', filters: {} });
+  const cancelled = bc.cancelBroadcastJob(gid, second.id);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.skipped, second.total);
+});
+
 closeDatabase();
 rmSync(dataDir, { recursive: true, force: true });
 

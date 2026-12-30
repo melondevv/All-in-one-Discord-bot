@@ -162,6 +162,7 @@ export const PAGE_PERMISSIONS = Object.freeze({
   modules: page([], ['modules.manage']),
   audit: page(['audit.view']),
   moderation: page(['cases.view'], ['cases.edit', 'punishments.execute']),
+  modtools: page(['cases.view'], ['cases.edit']),
   automod: page(),
   honeypot: page(),
   logging: page(),
@@ -186,6 +187,8 @@ export const PAGE_PERMISSIONS = Object.freeze({
   tempvoice: page(),
   stats: page(),
   games: page(),
+  broadcasts: page([], ['modules.manage']),
+  newyear: page(),
 
   members: page(['members.view'], ['members.notes', 'members.roles']),
   applications: page(['applications.view'], ['applications.review', 'applications.manage']),

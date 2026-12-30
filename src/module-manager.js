@@ -134,6 +134,9 @@ export const MODULE_META = Object.freeze({
       'lock', 'unlock', 'role', 'temprole',
     ],
   }),
+  modtools: define('modtools', 'Moderation tools', 'moderation', 'Ghost ping catcher, keyword alerts, bulk channel cleaner and inactive member reports.', {
+    dependencies: ['moderation'], commands: ['clean', 'inactive'],
+  }),
   approvals: define('approvals', 'Approval requests', 'moderation', 'Punishment requests that wait for enough staff approvals before they run.', {
     dependencies: ['moderation'],
   }),
@@ -227,6 +230,10 @@ export const MODULE_META = Object.freeze({
   modmail: define('modmail', 'Modmail', 'community', 'Private member-to-staff DM threads with snippets, internal notes and transcripts.', {
     commands: ['modmail'],
   }),
+  broadcasts: define('broadcasts', 'Mass DM', 'community', 'Mass DM broadcasts with member filters, test previews, paced delivery and opt-outs.', {
+    background: true, commands: ['optout'],
+  }),
+  newyear: define('newyear', 'New Year countdown', 'community', 'Automatic New Year countdown and midnight announcements in your server timezone.', {}),
 });
 
 // Every switchable module in settings must have metadata; a missing entry would hide it from the

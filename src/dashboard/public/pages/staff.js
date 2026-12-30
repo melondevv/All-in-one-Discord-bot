@@ -17,6 +17,7 @@ const PAGE_GROUPS = [
     name: 'Safety',
     pages: [
       { key: 'moderation', label: 'Moderation', icon: 'gavel' },
+      { key: 'modtools', label: 'Moderation tools', icon: 'shield-alert' },
       { key: 'automod', label: 'Automod', icon: 'shield-alert' },
       { key: 'honeypot', label: 'Honeypot trap', icon: 'shield-alert' },
       { key: 'logging', label: 'Logging', icon: 'scroll-text' },
@@ -37,6 +38,8 @@ const PAGE_GROUPS = [
       { key: 'counting', label: 'Counting', icon: 'hash' },
       { key: 'customcommands', label: 'Custom commands', icon: 'code' },
       { key: 'alerts', label: 'Social alerts', icon: 'radio' },
+      { key: 'broadcasts', label: 'Mass DM', icon: 'send' },
+      { key: 'newyear', label: 'New Year countdown', icon: 'calendar' },
     ],
   },
   {

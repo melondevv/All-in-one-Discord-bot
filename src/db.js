@@ -299,8 +299,21 @@ for (const [col, def] of [
   ['claimed_by', 'TEXT'],
   ['answers_json', 'TEXT'],
   ['panel_message_id', 'TEXT'],
+  ['priority', "TEXT NOT NULL DEFAULT 'normal'"],
+  ['tags_json', "TEXT NOT NULL DEFAULT '[]'"],
+  ['last_activity_at', 'INTEGER'],
 ]) {
   if (!ticketCols.has(col)) db.exec(`ALTER TABLE tickets ADD COLUMN ${col} ${def}`);
+}
+const transcriptCols = new Set(db.prepare('PRAGMA table_info(ticket_transcripts)').all().map((c) => c.name));
+for (const [col, def] of [
+  ['priority', "TEXT NOT NULL DEFAULT 'normal'"],
+  ['tags_json', "TEXT NOT NULL DEFAULT '[]'"],
+  ['first_response_ms', 'INTEGER'],
+  ['first_response_by', 'TEXT'],
+  ['first_responder_name', 'TEXT'],
+]) {
+  if (!transcriptCols.has(col)) db.exec(`ALTER TABLE ticket_transcripts ADD COLUMN ${col} ${def}`);
 }
 
 // Prepared statements are cached by their SQL text.

@@ -40,6 +40,7 @@ import { UserError } from './util.js';
 
 import utility from './features/utility.js';
 import moderation from './features/moderation.js';
+import modtools from './features/modtools.js';
 import temproles from './features/temproles.js';
 import automod from './features/automod.js';
 import honeypot from './features/honeypot.js';
@@ -82,11 +83,14 @@ import appealsFeature from './features/appeals.js';
 import protectionTools from './features/protection-tools.js';
 import shieldFeature from './features/shield.js';
 import communityPlus from './features/community-plus.js';
+import broadcasts from './features/broadcasts.js';
+import newyear from './features/newyear.js';
 import websiteBridge, { websiteBridgeEnabled } from './features/website-bridge.js';
 
 const ALL_FEATURE_ENTRIES = [
   ['utility', utility],
   ['moderation', moderation],
+  ['modtools', modtools],
   ['temproles', temproles],
   ['automod', automod],
   ['honeypot', honeypot],
@@ -129,6 +133,8 @@ const ALL_FEATURE_ENTRIES = [
   ['protectionTools', protectionTools],
   ['shieldFeature', shieldFeature],
   ['communityPlus', communityPlus],
+  ['broadcasts', broadcasts],
+  ['newyear', newyear],
   ...(websiteBridgeEnabled() ? [['websiteBridge', websiteBridge]] : []),
 ];
 

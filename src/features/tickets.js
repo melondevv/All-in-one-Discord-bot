@@ -35,6 +35,74 @@ const BUTTON_STYLES = {
 };
 
 const ticketFor = (channelId) => sql('SELECT * FROM tickets WHERE channel_id = ?').get(channelId);
+const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
+const PRIORITY_LABELS = { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' };
+
+function parseTags(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed.filter((tag) => typeof tag === 'string' && tag) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function normalizeTicketTag(value) {
+  return String(value ?? '').toLowerCase().replace(/[^a-z0-9 _-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
+}
+
+function ticketEmbedFields(ticket, answers = parseAnswersJson(ticket.answers_json)) {
+  const claimedBy = ticket.claimed_by;
+  const priority = PRIORITIES.includes(ticket.priority) ? ticket.priority : 'normal';
+  const tags = parseTags(ticket.tags_json);
+  return [
+    { name: 'Opened by', value: `<@${ticket.user_id}>`, inline: true },
+    claimedBy
+      ? { name: 'Claimed by', value: `<@${claimedBy}>`, inline: true }
+      : { name: 'Status', value: 'Unclaimed', inline: true },
+    { name: 'Priority', value: PRIORITY_LABELS[priority], inline: true },
+    { name: 'Tags', value: tags.length ? tags.map((tag) => `\`${tag}\``).join(' ') : 'None', inline: true },
+    ...answers.map((a) => ({
+      name: truncate(a.question || 'Answer', 256),
+      value: truncate(a.answer || '—', 1024),
+      inline: false,
+    })),
+  ];
+}
+
+function ticketStaffIds(guild, ticket) {
+  const ids = new Set();
+  if (ticket?.claimed_by) ids.add(ticket.claimed_by);
+  const roles = staffRolesFor(guild.id, ticket?.category_name ?? null);
+  for (const member of guild.members?.cache?.values?.() ?? []) {
+    if (member.user?.bot) continue;
+    if (member.permissions?.has?.(P.ManageChannels) || member.permissions?.has?.(P.ManageGuild) || member.permissions?.has?.(P.Administrator)) {
+      ids.add(member.id);
+      continue;
+    }
+    if ([...roles].some((roleId) => member.roles?.cache?.has?.(roleId))) ids.add(member.id);
+  }
+  return ids;
+}
+
+export function computeFirstStaffResponse(ticket, rawMessages, staffIds) {
+  const start = Number(ticket?.created_at) || 0;
+  const list = [...(rawMessages ?? [])].sort((a, b) => (a.createdTimestamp ?? 0) - (b.createdTimestamp ?? 0));
+  for (const message of list) {
+    const authorId = message.author?.id;
+    if (!authorId || authorId === ticket.user_id || message.author?.bot) continue;
+    const ts = Number(message.createdTimestamp);
+    if (!Number.isFinite(ts) || ts < start) continue;
+    if (authorId === ticket.claimed_by || staffIds?.has?.(authorId)) {
+      return {
+        ms: Math.max(0, ts - start),
+        id: authorId,
+        name: message.author?.username ?? message.author?.tag ?? authorId,
+      };
+    }
+  }
+  return { ms: null, id: null, name: null };
+}
 
 function ticketOrThrow(interaction) {
   const ticket = ticketFor(interaction.channelId);
@@ -307,22 +375,16 @@ async function createTicketChannel(interaction, { type = null, answers = [] } = 
     : [];
   const answersJson = cleanAnswers.length ? JSON.stringify(cleanAnswers) : null;
 
+  const now = Date.now();
   sql(
-    `INSERT INTO tickets (channel_id, guild_id, user_id, created_at, category_name, claimed_by, answers_json, panel_message_id)
-     VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)`,
-  ).run(channel.id, guild.id, user.id, Date.now(), categoryName, answersJson);
+    `INSERT INTO tickets (channel_id, guild_id, user_id, created_at, category_name, claimed_by, answers_json, panel_message_id, priority, tags_json, last_activity_at)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, 'normal', '[]', ?)`,
+  ).run(channel.id, guild.id, user.id, now, categoryName, answersJson, now);
 
+  const ticket = ticketFor(channel.id);
   const t = theme(guild.id);
   const member = interaction.member ?? { id: user.id, user, displayName: user.username, guild };
-  const fields = [
-    { name: 'Opened by', value: `<@${user.id}>`, inline: true },
-    { name: 'Status', value: 'Unclaimed', inline: true },
-    ...cleanAnswers.map((a) => ({
-      name: truncate(a.question || 'Answer', 256),
-      value: truncate(a.answer || '—', 1024),
-      inline: false,
-    })),
-  ];
+  const fields = ticketEmbedFields(ticket, cleanAnswers);
 
   const openingMessage = await channel.send({
     content: [`${user}`, ...supportRoles.map((id) => `<@&${id}>`)].join(' '),
@@ -374,36 +436,23 @@ async function updateOpeningMessage(channel, ticket, claimedBy) {
   const msg = await channel.messages.fetch(ticket.panel_message_id).catch(() => null);
   if (!msg?.edit) return;
 
+  const fresh = ticketFor(ticket.channel_id) ?? ticket;
+  const effective = { ...fresh, claimed_by: claimedBy === undefined ? fresh.claimed_by : claimedBy };
   const t = theme(ticket.guild_id);
   const existing = rawEmbedData(msg.embeds?.[0]);
-  const statusField = claimedBy
-    ? { name: 'Claimed by', value: `<@${claimedBy}>`, inline: true }
-    : { name: 'Status', value: 'Unclaimed', inline: true };
+  const fields = ticketEmbedFields(effective);
 
   let nextEmbed;
   if (existing) {
-    const fields = Array.isArray(existing.fields) ? existing.fields.map((f) => ({ ...f })) : [];
-    const idx = fields.findIndex((f) => f.name === 'Status' || f.name === 'Claimed by');
-    if (idx >= 0) fields[idx] = statusField;
-    else fields.push(statusField);
     nextEmbed = EmbedBuilder.from({ ...existing, fields });
   } else {
-    const answers = parseAnswersJson(ticket.answers_json);
     nextEmbed = embed(t, {
-      title: `${t.e('ticket')} ${ticket.category_name ? `${ticket.category_name} ticket` : 'Ticket'}`,
-      fields: [
-        { name: 'Opened by', value: `<@${ticket.user_id}>`, inline: true },
-        statusField,
-        ...answers.map((a) => ({
-          name: truncate(a.question || 'Answer', 256),
-          value: truncate(a.answer || '—', 1024),
-          inline: false,
-        })),
-      ],
+      title: `${t.e('ticket')} ${effective.category_name ? `${effective.category_name} ticket` : 'Ticket'}`,
+      fields,
     });
   }
 
-  await msg.edit({ embeds: [nextEmbed], components: [ticketControlsRow(t, claimedBy)] }).catch(() => {});
+  await msg.edit({ embeds: [nextEmbed], components: [ticketControlsRow(t, effective.claimed_by)] }).catch(() => {});
 }
 
 // Staff claims the current ticket. Respects guild claimLock setting.
@@ -421,7 +470,7 @@ export async function handleClaim(interaction) {
     throw new UserError(`This ticket is already claimed by <@${ticket.claimed_by}>.`);
   }
 
-  sql('UPDATE tickets SET claimed_by = ? WHERE channel_id = ?').run(interaction.user.id, ticket.channel_id);
+  sql('UPDATE tickets SET claimed_by = ?, last_activity_at = ? WHERE channel_id = ?').run(interaction.user.id, Date.now(), ticket.channel_id);
   await updateOpeningMessage(interaction.channel, ticket, interaction.user.id);
   await ok(interaction, `Ticket claimed by ${interaction.user}.`, 'user');
 }
@@ -441,7 +490,7 @@ export async function handleUnclaim(interaction) {
     throw new UserError(`Only <@${ticket.claimed_by}> or someone with Manage Channels can unclaim this ticket.`);
   }
 
-  sql('UPDATE tickets SET claimed_by = NULL WHERE channel_id = ?').run(ticket.channel_id);
+  sql('UPDATE tickets SET claimed_by = NULL, last_activity_at = ? WHERE channel_id = ?').run(Date.now(), ticket.channel_id);
   await updateOpeningMessage(interaction.channel, ticket, null);
   await ok(interaction, `Ticket unclaimed by ${interaction.user}.`, 'unlock');
 }
@@ -527,6 +576,7 @@ async function closeTicket(interaction) {
   const serialized = serializeMessages(rawMessages);
   const closedAt = Date.now();
   const answers = parseAnswersJson(ticket.answers_json);
+  const firstResponse = computeFirstStaffResponse(ticket, rawMessages, ticketStaffIds(guild, ticket));
 
   const opener = await resolveUserAndTarget(guild, client, ticket.user_id);
   const claimer = ticket.claimed_by ? await resolveUserAndTarget(guild, client, ticket.claimed_by) : { name: null };
@@ -544,6 +594,11 @@ async function closeTicket(interaction) {
     closedByName: interaction.user.username,
     openedAt: ticket.created_at,
     closedAt,
+    priority: PRIORITIES.includes(ticket.priority) ? ticket.priority : 'normal',
+    tags: parseTags(ticket.tags_json),
+    firstResponseMs: firstResponse.ms,
+    firstResponseBy: firstResponse.id,
+    firstResponderName: firstResponse.name,
     answers,
     messages: serialized,
   });
@@ -555,6 +610,7 @@ async function closeTicket(interaction) {
       { name: 'Opened by', value: `<@${ticket.user_id}>`, inline: true },
       ...(ticket.category_name ? [{ name: 'Category', value: ticket.category_name, inline: true }] : []),
       { name: 'Claimed by', value: ticket.claimed_by ? `<@${ticket.claimed_by}>` : 'Unclaimed', inline: true },
+      { name: 'Priority', value: PRIORITY_LABELS[ticket.priority] ?? 'Normal', inline: true },
       { name: 'Closed by', value: `${interaction.user}`, inline: true },
       { name: 'Duration', value: formatDuration(Math.max(0, closedAt - ticket.created_at)), inline: true },
       { name: 'Messages', value: String(serialized.length), inline: true },
@@ -603,6 +659,94 @@ async function closeTicket(interaction) {
   }
 }
 
+async function autoCloseTicket(client, guild, channel, ticketRow, settings) {
+  const ticket = ticketFor(channel.id) ?? ticketRow;
+  const t = theme(guild.id);
+  const rawMessages = await fetchTicketMessages(channel).catch(() => []);
+  const serialized = serializeMessages(rawMessages);
+  const closedAt = Date.now();
+  const answers = parseAnswersJson(ticket.answers_json);
+  const firstResponse = computeFirstStaffResponse(ticket, rawMessages, ticketStaffIds(guild, ticket));
+  const opener = await resolveUserAndTarget(guild, client, ticket.user_id);
+  const claimer = ticket.claimed_by ? await resolveUserAndTarget(guild, client, ticket.claimed_by) : { name: null };
+  const hours = Number(settings.autoCloseHours) || 0;
+  const saved = saveTranscript({
+    guildId: guild.id,
+    channelId: channel.id,
+    channelName: channel.name,
+    categoryName: ticket.category_name ?? null,
+    userId: ticket.user_id,
+    username: opener.name || ticket.user_id,
+    claimedBy: ticket.claimed_by ?? null,
+    claimedByName: claimer.name,
+    closedBy: 'system',
+    closedByName: `Auto-close (${hours}h inactivity)`,
+    openedAt: ticket.created_at,
+    closedAt,
+    priority: PRIORITIES.includes(ticket.priority) ? ticket.priority : 'normal',
+    tags: parseTags(ticket.tags_json),
+    firstResponseMs: firstResponse.ms,
+    firstResponseBy: firstResponse.id,
+    firstResponderName: firstResponse.name,
+    answers,
+    messages: serialized,
+  });
+  const log = settings.logChannel ? guild.channels.cache.get(settings.logChannel) : null;
+  if (log?.isTextBased?.()) {
+    const text = formatTranscriptText(saved);
+    const fields = [
+      { name: 'Opened by', value: `<@${ticket.user_id}>`, inline: true },
+      ...(ticket.category_name ? [{ name: 'Category', value: ticket.category_name, inline: true }] : []),
+      { name: 'Claimed by', value: ticket.claimed_by ? `<@${ticket.claimed_by}>` : 'Unclaimed', inline: true },
+      { name: 'Priority', value: PRIORITY_LABELS[ticket.priority] ?? 'Normal', inline: true },
+      { name: 'Closed by', value: `Auto-close (${hours}h inactivity)`, inline: true },
+      { name: 'Duration', value: formatDuration(Math.max(0, closedAt - ticket.created_at)), inline: true },
+      { name: 'Messages', value: String(serialized.length), inline: true },
+    ];
+    await log.send({
+      embeds: [
+        embed(t, { title: `${t.e('ticket')} Ticket auto-closed · ${channel.name}`, fields }).setTimestamp(closedAt),
+      ],
+      files: [new AttachmentBuilder(Buffer.from(text, 'utf8'), { name: `${channel.name}.txt` })],
+      allowedMentions: { parse: [] },
+    }).catch((error) => console.warn(`[tickets] Could not post auto-close transcript in ${guild.id}: ${error.message}`));
+  }
+  sql('DELETE FROM tickets WHERE channel_id = ?').run(channel.id);
+  await channel.send({
+    embeds: [note(t, 'lock', `Ticket auto-closed after ${hours} hours of inactivity. This channel will be deleted in 5 seconds.`)],
+  }).catch(() => {});
+  const timer = setTimeout(() => channel.delete(`Ticket auto-closed after ${hours}h of inactivity`).catch(() => {}), 5_000);
+  timer.unref?.();
+  if (opener.dmTarget?.send) {
+    await opener.dmTarget.send({
+      content: `Your ticket **#${channel.name}** in **${guild.name}** was closed automatically after ${hours} hours of inactivity.`,
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
+  }
+}
+
+export async function sweepInactiveTickets(client, now = Date.now()) {
+  let closed = 0;
+  for (const guild of client.guilds?.cache?.values?.() ?? []) {
+    const s = getGuild(guild.id);
+    if (!s.modules.tickets || !s.tickets.autoCloseHours) continue;
+    const rows = sql('SELECT * FROM tickets WHERE guild_id = ?').all(guild.id);
+    for (const row of rows) {
+      const last = Number(row.last_activity_at ?? row.created_at ?? 0);
+      if (!last || now - last < s.tickets.autoCloseHours * 3_600_000) continue;
+      const channel = guild.channels?.cache?.get?.(row.channel_id);
+      if (!channel) {
+        sql('DELETE FROM tickets WHERE channel_id = ?').run(row.channel_id);
+        continue;
+      }
+      await autoCloseTicket(client, guild, channel, row, s.tickets).then(() => { closed += 1; }).catch((error) => {
+        console.warn(`[tickets] Auto-close failed in ${guild.id}: ${error.message}`);
+      });
+    }
+  }
+  return closed;
+}
+
 function findSavedPanel(panels, query) {
   const trimmed = String(query ?? '').trim();
   if (!trimmed || !panels.length) return null;
@@ -632,6 +776,14 @@ const ticket = {
     .addSubcommand((s) => s.setName('close').setDescription('Close this ticket'))
     .addSubcommand((s) => s.setName('claim').setDescription('Claim this ticket as staff'))
     .addSubcommand((s) => s.setName('unclaim').setDescription('Release your claim on this ticket'))
+    .addSubcommand((s) => s.setName('tag').setDescription('Add or remove a tag on this ticket')
+      .addStringOption((o) => o.setName('tag').setDescription('Tag name (click again to remove)').setRequired(true).setMaxLength(24)))
+    .addSubcommand((s) => s.setName('priority').setDescription('Set this ticket priority')
+      .addStringOption((o) => o.setName('level').setDescription('Priority level').setRequired(true).addChoices(
+        { name: 'Low', value: 'low' }, { name: 'Normal', value: 'normal' }, { name: 'High', value: 'high' }, { name: 'Urgent', value: 'urgent' },
+      )))
+    .addSubcommand((s) => s.setName('reply').setDescription('Send a saved reply in this ticket')
+      .addStringOption((o) => o.setName('name').setDescription('Saved reply name').setRequired(true).setMaxLength(60)))
     .addSubcommand((s) => s.setName('add').setDescription('Add someone to this ticket')
       .addUserOption((o) => o.setName('user').setDescription('Who to add').setRequired(true)))
     .addSubcommand((s) => s.setName('remove').setDescription('Remove someone from this ticket')
@@ -694,6 +846,58 @@ const ticket = {
 
     const record = ticketOrThrow(interaction);
     if (!isStaff(interaction.member, record)) throw new UserError('Only staff can change who is in a ticket.');
+
+    if (sub === 'tag') {
+      const tag = normalizeTicketTag(interaction.options.getString('tag', true));
+      if (!tag) throw new UserError('Use letters, numbers, spaces, dashes or underscores for a tag.');
+      const current = parseTags(record.tags_json);
+      let next;
+      if (current.includes(tag)) next = current.filter((item) => item !== tag);
+      else {
+        if (current.length >= 10) throw new UserError('A ticket can have up to 10 tags.');
+        next = [...current, tag];
+      }
+      sql('UPDATE tickets SET tags_json = ?, last_activity_at = ? WHERE channel_id = ?').run(JSON.stringify(next), Date.now(), record.channel_id);
+      await updateOpeningMessage(interaction.channel, record, record.claimed_by);
+      await ok(interaction, next.includes(tag) ? `Added tag \`${tag}\`.` : `Removed tag \`${tag}\`.`, 'ticket');
+      return;
+    }
+
+    if (sub === 'priority') {
+      const level = interaction.options.getString('level', true);
+      if (!PRIORITIES.includes(level)) throw new UserError('Pick a valid priority.');
+      sql('UPDATE tickets SET priority = ?, last_activity_at = ? WHERE channel_id = ?').run(level, Date.now(), record.channel_id);
+      await updateOpeningMessage(interaction.channel, record, record.claimed_by);
+      await ok(interaction, `Ticket priority is now **${PRIORITY_LABELS[level]}**.`, 'warning');
+      return;
+    }
+
+    if (sub === 'reply') {
+      const wanted = interaction.options.getString('name', true).trim().toLowerCase();
+      const replies = getGuild(interaction.guildId).tickets.savedReplies ?? [];
+      const reply = replies.find((item) => String(item.name ?? '').trim().toLowerCase() === wanted);
+      if (!reply) {
+        const names = replies.map((item) => item.name).slice(0, 10).join(', ');
+        throw new UserError(`No saved reply named "${interaction.options.getString('name', true).trim()}".${names ? ` Saved replies: ${names}` : ' Add saved replies on the Tickets dashboard page.'}`);
+      }
+      const member = interaction.member ?? { id: record.user_id, user: interaction.user, displayName: interaction.user.username, guild: interaction.guild };
+      const vars = {
+        ...memberVars(member),
+        user: `<@${record.user_id}>`,
+        channel: `<#${interaction.channelId}>`,
+        ticket: interaction.channel?.name ?? 'ticket',
+        server: interaction.guild.name,
+      };
+      const content = fill(reply.text, vars).slice(0, 2000);
+      await interaction.channel.send({
+        content,
+        allowedMentions: { parse: [], users: [record.user_id] },
+      });
+      sql('UPDATE tickets SET last_activity_at = ? WHERE channel_id = ?').run(Date.now(), record.channel_id);
+      await ok(interaction, `Sent saved reply **${reply.name}**.`, 'message-square');
+      return;
+    }
+
     const user = interaction.options.getUser('user', true);
     if (sub === 'add') {
       await interaction.channel.permissionOverwrites.edit(user.id, MEMBER_ACCESS_NAMES);
@@ -752,5 +956,22 @@ export default {
 
   register(client) {
     client.on(Events.ChannelDelete, (channel) => sql('DELETE FROM tickets WHERE channel_id = ?').run(channel.id));
+    client.on(Events.MessageCreate, (message) => {
+      if (!message?.channelId || message.author?.bot) return;
+      try {
+        if (ticketFor(message.channelId)) {
+          sql('UPDATE tickets SET last_activity_at = ? WHERE channel_id = ?').run(Date.now(), message.channelId);
+        }
+      } catch {
+        // ignore ticket lookup errors
+      }
+    });
+    client.once(Events.ClientReady, () => {
+      const sweep = () => sweepInactiveTickets(client).catch((error) => console.warn(`[tickets] Auto-close sweep failed: ${error.message}`));
+      const timer = setInterval(sweep, 5 * 60_000);
+      timer.unref?.();
+      const first = setTimeout(sweep, 20_000);
+      first.unref?.();
+    });
   },
 };

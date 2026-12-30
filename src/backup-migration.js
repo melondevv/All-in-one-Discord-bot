@@ -148,6 +148,7 @@ const SCOPE_DEFS = Object.freeze({
       { table: 'punishment_approvals' },
       { table: 'warning_points' },
       { table: 'member_notes' },
+      { table: 'member_activity' },
     ],
   },
   community: {
@@ -166,6 +167,9 @@ const SCOPE_DEFS = Object.freeze({
       { table: 'application_submissions' },
       { table: 'birthdays' },
       { table: 'user_badges' },
+      { table: 'broadcast_jobs' },
+      { table: 'broadcast_deliveries' },
+      { table: 'broadcast_optouts' },
     ],
   },
   monitoring: {

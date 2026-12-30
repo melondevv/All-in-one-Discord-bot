@@ -392,7 +392,7 @@ function renderTranscriptMessage(m, names) {
 function createExtraSection(ctx) {
   const guildId = ctx.data.guild.id;
   const st = {
-    stats: { open: ctx.data.stats?.tickets ?? 0, closed: 0, averageRating: null, ratedCount: 0, categories: [] },
+    stats: { open: ctx.data.stats?.tickets ?? 0, closed: 0, averageRating: null, ratedCount: 0, categories: [], avgResponseMs: null, avgResolutionMs: null, staffStats: [] },
     transcripts: [],
     total: 0,
     q: '',
@@ -420,7 +420,7 @@ function createExtraSection(ctx) {
   const searchInput = h('input', {
     type: 'search',
     class: 'input ticket-search-input',
-    placeholder: 'Search channel, member, or #id…',
+    placeholder: 'Search channel, member, message, tag, priority or #id…',
     'aria-label': 'Search transcripts',
     oninput: (e) => {
       st.q = e.target.value;
@@ -483,12 +483,35 @@ function createExtraSection(ctx) {
     const avg = s.ratedCount > 0 && s.averageRating != null && Number.isFinite(Number(s.averageRating))
       ? `${Number(s.averageRating).toFixed(1)} / 5`
       : '—';
-    statsWrap.replaceChildren(
+    const responseText = s.avgResponseMs === null || s.avgResponseMs === undefined ? '—' : duration(Number(s.avgResponseMs));
+    const resolutionText = s.avgResolutionMs === null || s.avgResolutionMs === undefined ? '—' : duration(Number(s.avgResolutionMs));
+    const staffRows = Array.isArray(s.staffStats) ? s.staffStats : [];
+    const children = [
       h('dl', { class: 'facts' },
         fact('Open tickets', number(s.open ?? 0)),
         fact('Closed transcripts', number(s.closed ?? st.total ?? 0)),
         fact('Average rating', avg),
-        fact('Rated tickets', number(s.ratedCount ?? 0))));
+        fact('Rated tickets', number(s.ratedCount ?? 0)),
+        fact('Avg first response', responseText),
+        fact('Avg resolution', resolutionText)),
+    ];
+    if (staffRows.length > 0) {
+      children.push(h('div', { class: 'table-wrap', style: { marginTop: '12px' } },
+        h('table', { class: 'table' },
+          h('thead', null, h('tr', null,
+            h('th', { scope: 'col' }, 'Staff'),
+            h('th', { scope: 'col', class: 'num' }, 'Tickets'),
+            h('th', { scope: 'col' }, 'Avg first response'),
+            h('th', { scope: 'col' }, 'Avg resolution'),
+            h('th', { scope: 'col' }, 'Rating'))),
+          h('tbody', null, staffRows.map((row) => h('tr', null,
+            h('td', null, row.name || row.id || '—'),
+            h('td', { class: 'num' }, number(row.tickets ?? 0)),
+            h('td', null, row.avgResponseMs === null || row.avgResponseMs === undefined ? '—' : duration(Number(row.avgResponseMs))),
+            h('td', null, row.avgResolutionMs === null || row.avgResolutionMs === undefined ? '—' : duration(Number(row.avgResolutionMs))),
+            h('td', null, row.avgRating === null || row.avgRating === undefined ? '—' : `${Number(row.avgRating).toFixed(1)} / 5`)))))));
+    }
+    statsWrap.replaceChildren(...children);
   }
 
   function renderViewer() {
@@ -568,6 +591,8 @@ function createExtraSection(ctx) {
         backBtn,
         h('h3', { class: 'ticket-viewer-name' }, `#${t.channelName || 'ticket'}`),
         t.categoryName && h('span', { class: 'badge badge-info' }, t.categoryName),
+        t.priority && t.priority !== 'normal' && h('span', { class: 'badge badge-warning' }, `Priority: ${t.priority}`),
+        ...(Array.isArray(t.tags) ? t.tags : []).map((tag) => h('span', { class: 'badge badge-muted' }, `#${tag}`)),
         h('span', { class: 'mono muted ticket-viewer-id' }, `#${t.id}`)),
       h('div', { class: 'action-row' },
         h('a', {
@@ -588,6 +613,7 @@ function createExtraSection(ctx) {
       fact('Claimed by', t.claimedByName || (t.claimedBy ? t.claimedBy : 'Unclaimed')),
       fact('Closed by', t.closedByName || t.closedBy || 'Unknown'),
       fact('Duration', openMs !== null ? duration(openMs) : '—'),
+      fact('First response', t.firstResponseMs !== null && t.firstResponseMs !== undefined ? duration(Number(t.firstResponseMs)) : '—'),
       h('div', null,
         h('dt', null, 'Rating'),
         h('dd', null, t.rating ? ratingBadge(t.rating, t.ratingNote) : h('span', { class: 'muted' }, 'Unrated'))));
@@ -828,6 +854,50 @@ export const ticketsPage = {
       count(ctx, 'tickets.limit', 'Open tickets per member', null, { min: 1, max: 5 }),
       toggle(ctx, 'tickets.ratings', 'Post-close star ratings', 'Ask members for a 1–5 star rating in DMs after a ticket closes.'),
       toggle(ctx, 'tickets.claimLock', 'Claim lock', 'Lock claimed tickets so only the claimer or admins can unclaim.'),
+      count(ctx, 'tickets.autoCloseHours', 'Auto-close inactive tickets', 'Close and save a transcript when a ticket has no messages for this many hours. 0 turns it off.', { min: 0, max: 720, unit: 'hours' }),
+    );
+
+    const savedReplies = ctx.get('tickets.savedReplies') ?? [];
+    const savedRepliesGroup = group(
+      'Saved replies',
+      'Quick canned replies staff send with /ticket reply name:<name>. Up to 50 replies. Placeholders: {user}, {user.name}, {server}, {channel}, {ticket}.',
+      savedReplies.length > 0
+        ? savedReplies.map((reply, i) => h('div', { class: 'field field-stacked' },
+          h('div', { class: 'action-row' },
+            h('div', { class: 'field-control' },
+              h('input', {
+                class: 'input',
+                id: fid(`tickets.savedReplies.${i}.name`),
+                type: 'text',
+                maxlength: 60,
+                placeholder: 'Reply name',
+                value: reply.name ?? '',
+                'aria-label': `Saved reply ${i + 1} name`,
+                oninput: (e) => ctx.set(`tickets.savedReplies.${i}.name`, e.target.value),
+              })),
+            button(null, {
+              kind: 'ghost',
+              icon: 'trash-2',
+              aria: `Remove saved reply ${i + 1}`,
+              onclick: () => ctx.set('tickets.savedReplies', savedReplies.filter((_, j) => j !== i), { refresh: true }),
+            })),
+          h('textarea', {
+            class: 'input',
+            id: fid(`tickets.savedReplies.${i}.text`),
+            rows: 3,
+            maxlength: 1800,
+            placeholder: 'Hi {user}, thanks for waiting — we are looking into this now.',
+            'aria-label': `Saved reply ${i + 1} text`,
+            value: reply.text ?? '',
+            oninput: (e) => ctx.set(`tickets.savedReplies.${i}.text`, e.target.value),
+          })))
+        : h('p', { class: 'empty' }, 'No saved replies yet.'),
+      h('div', { class: 'action-row' },
+        button('Add saved reply', {
+          icon: 'plus',
+          disabled: savedReplies.length >= 50,
+          onclick: () => ctx.set('tickets.savedReplies', [...savedReplies, { name: '', text: '' }], { refresh: true, focus: fid(`tickets.savedReplies.${savedReplies.length}.name`) }),
+        })),
     );
 
     const panelGroups = panels.map((panel, i) => {
@@ -903,6 +973,7 @@ export const ticketsPage = {
     return [
       moduleOff(ctx, 'tickets'),
       defaultsGroup,
+      savedRepliesGroup,
       ...panelGroups,
       h('div', { class: 'action-row' },
         button('New ticket panel', {
@@ -969,6 +1040,8 @@ export const ticketsPage = {
     const fields = [
       { name: 'Opened by', value: me(ctx), inline: true },
       { name: 'Status', value: 'Unclaimed', inline: true },
+      { name: 'Priority', value: 'Normal', inline: true },
+      { name: 'Tags', value: 'None', inline: true },
     ];
     for (const [idx, q] of (firstType?.questions ?? []).entries()) {
       fields.push({
@@ -980,6 +1053,7 @@ export const ticketsPage = {
     const footnotes = [];
     if (t.claimLock) footnotes.push('Claim lock on');
     if (t.ratings) footnotes.push('1–5 star DM rating on close');
+    if (t.autoCloseHours > 0) footnotes.push(`Auto-closes after ${t.autoCloseHours}h inactive`);
 
     const openedMsg = bot(ctx, {
       where: { text: `#${chanName}` },

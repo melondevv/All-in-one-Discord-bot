@@ -39,6 +39,7 @@ const BASE_PROFILE_META = {
     get presenceText() { return presenceFor('Moderation'); },
     featureKeys: new Set([
       'moderation',
+      'modtools',
       'temproles',
       'automod',
       'honeypot',
@@ -56,6 +57,7 @@ const BASE_PROFILE_META = {
     ]),
     moduleKeys: new Set([
       'moderation',
+      'modtools',
       'approvals',
       'automod',
       'honeypot',
@@ -66,7 +68,7 @@ const BASE_PROFILE_META = {
     ]),
     dashboardPages: [
       ...SHARED_DASHBOARD_PAGES,
-      'moderation', 'modcenter', 'punishments', 'approvals', 'automod', 'honeypot',
+      'moderation', 'modtools', 'modcenter', 'punishments', 'approvals', 'automod', 'honeypot',
       'logging', 'shield', 'accountability', 'members', 'monitoring', 'statuspages',
     ],
   },
@@ -105,6 +107,8 @@ const BASE_PROFILE_META = {
       'websiteBridge',
       'utility',
       'invites',
+      'broadcasts',
+      'newyear',
       'welcome',
       'leveling',
       'music',
@@ -131,6 +135,8 @@ const BASE_PROFILE_META = {
     moduleKeys: new Set([
       'welcome',
       'invites',
+      'broadcasts',
+      'newyear',
       'leveling',
       'music',
       'giveaways',
@@ -153,7 +159,7 @@ const BASE_PROFILE_META = {
     ]),
     dashboardPages: [
       ...SHARED_DASHBOARD_PAGES,
-      'welcome', 'invites', 'counting', 'leveling', 'starboard', 'rolemenus',
+      'welcome', 'invites', 'broadcasts', 'newyear', 'counting', 'leveling', 'starboard', 'rolemenus',
       'suggestions', 'autothreads', 'events', 'workflows', 'automation',
       'customcommands', 'commandbuilder', 'alerts', 'schedules', 'minecraft',
       'music', 'tempvoice', 'stats', 'games', 'members',

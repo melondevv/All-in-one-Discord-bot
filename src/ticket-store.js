@@ -200,6 +200,11 @@ function toSummary(row) {
     messageCount: row.message_count,
     rating: row.rating ?? null,
     ratingNote: row.rating_note ?? null,
+    priority: row.priority ?? 'normal',
+    tags: parseJsonArray(row.tags_json).filter((tag) => typeof tag === 'string'),
+    firstResponseMs: row.first_response_ms === null || row.first_response_ms === undefined ? null : Number(row.first_response_ms),
+    firstResponseBy: row.first_response_by ?? null,
+    firstResponderName: row.first_responder_name ?? null,
     answers: parseJsonArray(row.answers_json),
   };
 }
@@ -219,6 +224,11 @@ export function saveTranscript({
   closedByName,
   openedAt,
   closedAt,
+  priority = 'normal',
+  tags = [],
+  firstResponseMs = null,
+  firstResponseBy = null,
+  firstResponderName = null,
   answers = [],
   messages = [],
 }) {
@@ -233,7 +243,12 @@ export function saveTranscript({
         answer: String(a?.answer ?? ''),
       }))
     : [];
+  const cleanTags = Array.isArray(tags)
+    ? [...new Set(tags.map((tag) => String(tag ?? '').trim().slice(0, 24)).filter(Boolean))].slice(0, 10)
+    : [];
   const cleanMessages = serializeMessages(messages);
+  const cleanPriority = ['low', 'normal', 'high', 'urgent'].includes(priority) ? priority : 'normal';
+  const responseMs = Number.isFinite(Number(firstResponseMs)) && Number(firstResponseMs) >= 0 ? Math.round(Number(firstResponseMs)) : null;
 
   const answersJson = cleanAnswers.length ? JSON.stringify(cleanAnswers) : null;
   const messagesJson = JSON.stringify(cleanMessages);
@@ -243,8 +258,9 @@ export function saveTranscript({
        guild_id, channel_id, channel_name, category_name,
        user_id, username, claimed_by, claimed_by_name,
        closed_by, closed_by_name, opened_at, closed_at,
-       message_count, answers_json, messages_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       message_count, priority, tags_json, first_response_ms, first_response_by, first_responder_name,
+       answers_json, messages_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     String(guildId),
     String(channelId),
@@ -259,6 +275,11 @@ export function saveTranscript({
     cleanOpenedAt,
     cleanClosedAt,
     cleanMessages.length,
+    cleanPriority,
+    JSON.stringify(cleanTags),
+    responseMs,
+    firstResponseBy ? String(firstResponseBy) : null,
+    firstResponderName ? String(firstResponderName) : null,
     answersJson,
     messagesJson,
   );
@@ -289,6 +310,11 @@ export function saveTranscript({
     messageCount: cleanMessages.length,
     rating: null,
     ratingNote: null,
+    priority: cleanPriority,
+    tags: cleanTags,
+    firstResponseMs: responseMs,
+    firstResponseBy: firstResponseBy ? String(firstResponseBy) : null,
+    firstResponderName: firstResponderName ? String(firstResponderName) : null,
     answers: cleanAnswers,
     messages: cleanMessages,
   };
@@ -318,10 +344,12 @@ export function listTranscripts(guildId, { limit = 50, offset = 0, q = '', categ
         OR LOWER(COALESCE(category_name, '')) LIKE ? ESCAPE '\\'
         OR LOWER(COALESCE(claimed_by_name, '')) LIKE ? ESCAPE '\\'
         OR LOWER(closed_by_name) LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(priority, '')) LIKE ? ESCAPE '\\'
+        OR LOWER(COALESCE(tags_json, '')) LIKE ? ESCAPE '\\'
         OR LOWER(COALESCE(answers_json, '')) LIKE ? ESCAPE '\\'
         OR LOWER(messages_json) LIKE ? ESCAPE '\\')`,
     );
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
   }
 
   const whereSql = where.join(' AND ');
@@ -331,7 +359,8 @@ export function listTranscripts(guildId, { limit = 50, offset = 0, q = '', categ
     `SELECT id, guild_id, channel_id, channel_name, category_name,
             user_id, username, claimed_by, claimed_by_name,
             closed_by, closed_by_name, opened_at, closed_at,
-            message_count, answers_json, rating, rating_note
+            message_count, priority, tags_json, first_response_ms, first_response_by, first_responder_name,
+            answers_json, rating, rating_note
      FROM ticket_transcripts
      WHERE ${whereSql}
      ORDER BY id DESC
@@ -352,6 +381,67 @@ export function listTranscripts(guildId, { limit = 50, offset = 0, q = '', categ
     ? Math.round(agg.avg_rating * 10) / 10
     : null;
 
+  // Per-staff response stats: claimed tickets, first response, resolution time and CSAT.
+  const allRows = sql(
+    `SELECT claimed_by, claimed_by_name, closed_by, closed_by_name, opened_at, closed_at,
+            first_response_ms, first_response_by, first_responder_name, rating
+     FROM ticket_transcripts WHERE guild_id = ?`,
+  ).all(gid);
+  const staffMap = new Map();
+  let responseSum = 0;
+  let responseCount = 0;
+  let resolutionSum = 0;
+  let resolutionCount = 0;
+  for (const row of allRows) {
+    const resolution = row.opened_at && row.closed_at ? Math.max(0, Number(row.closed_at) - Number(row.opened_at)) : null;
+    if (resolution !== null) {
+      resolutionSum += resolution;
+      resolutionCount += 1;
+    }
+    if (row.first_response_ms !== null && row.first_response_ms !== undefined) {
+      responseSum += Number(row.first_response_ms);
+      responseCount += 1;
+    }
+    const staffId = row.claimed_by || row.first_response_by || row.closed_by;
+    if (!staffId) continue;
+    const staffName = (row.claimed_by && row.claimed_by === staffId ? row.claimed_by_name : null)
+      || (row.first_response_by === staffId ? row.first_responder_name : null)
+      || row.closed_by_name
+      || staffId;
+    let entry = staffMap.get(staffId);
+    if (!entry) {
+      entry = { id: staffId, name: staffName, tickets: 0, responseSum: 0, responseCount: 0, resolutionSum: 0, resolutionCount: 0, ratingSum: 0, ratingCount: 0 };
+      staffMap.set(staffId, entry);
+    }
+    if (!entry.name || entry.name === entry.id) entry.name = staffName;
+    entry.tickets += 1;
+    if (resolution !== null) {
+      entry.resolutionSum += resolution;
+      entry.resolutionCount += 1;
+    }
+    if (row.first_response_ms !== null && row.first_response_ms !== undefined
+      && (!row.first_response_by || row.first_response_by === staffId)) {
+      entry.responseSum += Number(row.first_response_ms);
+      entry.responseCount += 1;
+    }
+    if (row.rating) {
+      entry.ratingSum += Number(row.rating);
+      entry.ratingCount += 1;
+    }
+  }
+  const staffStats = [...staffMap.values()]
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      tickets: entry.tickets,
+      avgResponseMs: entry.responseCount ? Math.round(entry.responseSum / entry.responseCount) : null,
+      avgResolutionMs: entry.resolutionCount ? Math.round(entry.resolutionSum / entry.resolutionCount) : null,
+      avgRating: entry.ratingCount ? Math.round((entry.ratingSum / entry.ratingCount) * 10) / 10 : null,
+      ratedCount: entry.ratingCount,
+    }))
+    .sort((a, b) => b.tickets - a.tickets || a.name.localeCompare(b.name))
+    .slice(0, 25);
+
   return {
     transcripts: rows.map(toSummary),
     total,
@@ -361,6 +451,9 @@ export function listTranscripts(guildId, { limit = 50, offset = 0, q = '', categ
       averageRating,
       ratedCount: agg.rated_count,
       categories,
+      avgResponseMs: responseCount ? Math.round(responseSum / responseCount) : null,
+      avgResolutionMs: resolutionCount ? Math.round(resolutionSum / resolutionCount) : null,
+      staffStats,
     },
   };
 }
@@ -385,7 +478,8 @@ export function getTranscriptById(id) {
     `SELECT id, guild_id, channel_id, channel_name, category_name,
             user_id, username, claimed_by, claimed_by_name,
             closed_by, closed_by_name, opened_at, closed_at,
-            message_count, answers_json, rating, rating_note
+            message_count, priority, tags_json, first_response_ms, first_response_by, first_responder_name,
+            answers_json, rating, rating_note
      FROM ticket_transcripts
      WHERE id = ?`,
   ).get(numId);

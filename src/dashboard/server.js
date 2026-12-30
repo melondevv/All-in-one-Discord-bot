@@ -49,6 +49,15 @@ import { syncGuildCommands, validateCustomCommands } from '../features/customcom
 import { deleteTemplate, editSentEmbed, listSentEmbeds, listTemplates, saveTemplate, sendEmbed } from '../features/embeds.js';
 import { postHoneypotWarning, setupHoneypotChannel } from '../features/honeypot.js';
 import { listApplications as listPartnershipApplications, publishPartnershipPanel } from '../partnerships.js';
+import { findInactiveMembers } from '../modtools.js';
+import {
+  cancelBroadcastJob,
+  createBroadcastJob,
+  listBroadcastJobs,
+  listBroadcastOptOuts,
+  previewBroadcast,
+  sendBroadcastTest,
+} from '../broadcasts.js';
 import { inviteLeaderboard, syncGuildInvites } from '../features/invites.js';
 import { leaderboard, levelInfo } from '../features/leveling.js';
 import { publishMinecraftPanel } from '../features/minecraft.js';
@@ -1090,6 +1099,51 @@ export function startDashboard(client) {
     const result = await postHoneypotWarning(req.guild);
     recordAudit(req.guild.id, req.user, 'settings', `Posted honeypot warning embed in #${result.channel.name}`);
     res.json({ messageId: result.messageId, settings: result.settings });
+  });
+
+  // ---- Moderation tools ------------------------------------------------------------------------
+  api.get('/guilds/:guildId/modtools/inactive', async (req, res) => {
+    const days = Math.max(1, Math.min(3650, Number.parseInt(req.query.days, 10) || getGuild(req.guild.id).modtools.inactiveDays || 30));
+    const limit = Math.max(1, Math.min(500, Number.parseInt(req.query.limit, 10) || 100));
+    const cfg = getGuild(req.guild.id).modtools;
+    const report = await findInactiveMembers(req.guild, days, { limit, ignoreRoleIds: cfg.ignoredRoles ?? [] });
+    res.json(report);
+  });
+
+  // ---- Mass DM broadcasts ----------------------------------------------------------------------
+  const requireBroadcasts = (req) => {
+    if (!getGuild(req.guild.id).modules.broadcasts) throw new UserError('Turn on the Mass DM module in Modules first.');
+  };
+  api.get('/guilds/:guildId/broadcasts', (req, res) => {
+    res.json({
+      enabled: Boolean(getGuild(req.guild.id).modules.broadcasts),
+      jobs: listBroadcastJobs(req.guild.id),
+      optouts: listBroadcastOptOuts(req.guild.id),
+    });
+  });
+  api.post('/guilds/:guildId/broadcasts/preview', async (req, res) => {
+    requireBroadcasts(req);
+    res.json(await previewBroadcast(req.guild, req.body?.filters ?? req.body ?? {}));
+  });
+  api.post('/guilds/:guildId/broadcasts/test', async (req, res) => {
+    requireBroadcasts(req);
+    res.json(await sendBroadcastTest(client, req.guild, { id: req.user.id, username: req.user.username }, req.body ?? {}));
+  });
+  api.post('/guilds/:guildId/broadcasts', async (req, res) => {
+    requireBroadcasts(req);
+    const job = await createBroadcastJob(
+      req.guild,
+      { id: req.user.id, username: req.user.username, displayName: req.user.name || req.user.username },
+      req.body ?? {},
+    );
+    recordAudit(req.guild.id, req.user, 'settings', `Started mass DM broadcast #${job.id} (${job.total} recipients)`);
+    res.status(201).json({ job });
+  });
+  api.post('/guilds/:guildId/broadcasts/:id/cancel', (req, res) => {
+    requireBroadcasts(req);
+    const job = cancelBroadcastJob(req.guild.id, req.params.id);
+    recordAudit(req.guild.id, req.user, 'settings', `Cancelled mass DM broadcast #${job.id}`);
+    res.json({ job });
   });
 
   // ---- Partnerships ----------------------------------------------------------------------------

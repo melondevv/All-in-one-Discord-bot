@@ -73,8 +73,8 @@ function ago(ms) {
 // Every key exists in src/icons.js; unknown modules fall back to the sliders icon.
 const MODULE_ICONS = {
   core: 'settings', auth: 'lock', permissions: 'shield', access: 'lock-open', security: 'shield-check', owner: 'crown',
-  moderation: 'gavel', approvals: 'shield-check', automod: 'shield-alert', honeypot: 'shield-alert', logging: 'scroll-text', welcome: 'hand', invites: 'user-plus',
-  leveling: 'chevrons-up', music: 'music', tickets: 'ticket', partnerships: 'users', giveaways: 'gift', tempvoice: 'mic',
+  moderation: 'gavel', modtools: 'shield-alert', approvals: 'shield-check', automod: 'shield-alert', honeypot: 'shield-alert', logging: 'scroll-text', welcome: 'hand', invites: 'user-plus',
+  leveling: 'chevrons-up', music: 'music', tickets: 'ticket', partnerships: 'users', broadcasts: 'send', newyear: 'calendar', giveaways: 'gift', tempvoice: 'mic',
   autoresponder: 'message-square-text', rolemenus: 'mouse-pointer-click', suggestions: 'lightbulb', stickies: 'pin',
   autothreads: 'messages-square', events: 'calendar', workflows: 'zap', counting: 'hash', stats: 'chart-column',
   starboard: 'star', schedules: 'calendar-clock', customcommands: 'code', minecraft: 'gamepad-2', alerts: 'radio',

@@ -139,6 +139,7 @@ const emojiSpecs = () => Object.fromEntries(Object.keys(SLOTS).map((key) => [key
 // Modules a server can switch on or off. `on` is the default for new servers.
 export const MODULES = {
   moderation: { label: 'Moderation', on: true },
+  modtools: { label: 'Moderation tools', on: true },
   approvals: { label: 'Approval requests', on: true },
   automod: { label: 'Automod', on: false },
   honeypot: { label: 'Honeypot trap', on: true },
@@ -169,6 +170,8 @@ export const MODULES = {
   games: { label: 'Games', on: true },
   verification: { label: 'Verification', on: true },
   applications: { label: 'Applications', on: true },
+  broadcasts: { label: 'Mass DM', on: false },
+  newyear: { label: 'New Year countdown', on: false },
   monitoring: { label: 'Status monitoring', on: true },
   accountability: { label: 'Staff accountability', on: true },
   modmail: { label: 'Modmail', on: true },
@@ -178,11 +181,11 @@ export const MODULES = {
 // Never includes 'staff', 'bot', 'permissions', or settings import/export.
 export const STAFF_PAGE_KEYS = [
   'overview', 'insights', 'appearance', 'modules', 'audit',
-  'moderation', 'automod', 'honeypot', 'logging',
+  'moderation', 'modtools', 'automod', 'honeypot', 'logging',
   'welcome', 'invites', 'leveling', 'starboard', 'rolemenus', 'suggestions', 'autoresponder',
   'autothreads', 'events', 'counting', 'customcommands', 'alerts',
   'embeds', 'schedules', 'minecraft', 'music', 'tickets', 'partnerships', 'tempvoice', 'stats', 'games',
-  'applications', 'members', 'punishments', 'approvals', 'modcenter', 'monitoring', 'statuspages',
+  'applications', 'broadcasts', 'newyear', 'members', 'punishments', 'approvals', 'modcenter', 'monitoring', 'statuspages',
   'studio', 'layout', 'responses', 'modulestudio', 'commandbuilder', 'accountability',
   'inbox', 'shield', 'doctor', 'automation',
 ];
@@ -195,6 +198,7 @@ export const BOT_PROFILES = Object.freeze({
 
 export const DEFAULT_MODULE_BOTS = Object.freeze({
   moderation: 'mod',
+  modtools: 'mod',
   approvals: 'mod',
   automod: 'mod',
   honeypot: 'mod',
@@ -207,6 +211,8 @@ export const DEFAULT_MODULE_BOTS = Object.freeze({
   modmail: 'tickets',
   applications: 'tickets',
   autoresponder: 'tickets',
+  broadcasts: 'misc',
+  newyear: 'misc',
   welcome: 'misc',
   invites: 'misc',
   leveling: 'misc',
@@ -247,6 +253,15 @@ export const guildSchema = {
   moderation: {
     dmOnAction: S.bool(true),
     requireReason: S.bool(false),
+  },
+  modtools: {
+    ghostPings: S.bool(true),
+    ghostChannel: S.id(),
+    keywordAlertUser: S.str('', 20),
+    keywordAlerts: S.list({ keyword: S.str('', 80, 1), channel: S.id(), role: S.id() }, 50),
+    inactiveDays: S.int(30, 1, 3650),
+    ignoredChannels: S.ids(),
+    ignoredRoles: S.ids(),
   },
   automod: {
     scamLinks: S.bool(true),
@@ -342,6 +357,8 @@ export const guildSchema = {
     limit: S.int(1, 1, 5),
     ratings: S.bool(true),
     claimLock: S.bool(false),
+    autoCloseHours: S.int(0, 0, 720),
+    savedReplies: S.list({ name: S.str('', 60, 1), text: S.str('', 1800, 1) }, 50),
     panels: S.list(
       {
         channel: S.id(),
@@ -373,6 +390,15 @@ export const guildSchema = {
       },
       10,
     ),
+  },
+  broadcasts: {},
+  newyear: {
+    channel: S.id(),
+    timezone: S.str('UTC', 64, 1),
+    role: S.id(),
+    message: S.str('Happy New Year {server}! 🎉', 1000, 1),
+    countdownMinutes: S.int(10, 0, 120),
+    countdownMessage: S.str('🎉 {countdown} until {year} in {server}!', 500, 1),
   },
   partnerships: {
     channel: S.id(),

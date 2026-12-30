@@ -418,13 +418,13 @@ try {
     assert.equal(initial.transcripts[0].id, t3.id, 'newest first');
     assert.equal('messages' in initial.transcripts[0], false, 'list omits messages');
     assert.equal('messages_json' in initial.transcripts[0], false, 'list omits messages_json');
-    assert.deepEqual(initial.stats, {
-      open: 1,
-      closed: 3,
-      averageRating: null,
-      ratedCount: 0,
-      categories: ['Billing', 'Technical'],
-    });
+    assert.equal(initial.stats.open, 1);
+    assert.equal(initial.stats.closed, 3);
+    assert.equal(initial.stats.averageRating, null);
+    assert.equal(initial.stats.ratedCount, 0);
+    assert.deepEqual(initial.stats.categories, ['Billing', 'Technical']);
+    assert.ok(Array.isArray(initial.stats.staffStats), 'staff response stats included');
+    assert.ok(initial.stats.staffStats.length >= 1, 'staff stats aggregated');
 
     // Ratings: valid, wrong user, out of range
     const r1 = store.recordRating(t1.id, 'u1', 5);

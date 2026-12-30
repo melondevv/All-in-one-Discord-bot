@@ -9,6 +9,9 @@ import { embedsStudioPage } from '/pages/embeds-studio.js';
 import { applicationsPage } from '/pages/applications.js';
 import { membersPage } from '/pages/members.js';
 import { approvalRequestsPage, moderationCenterPage, punishmentPresetsPage } from '/pages/moderation-center.js';
+import { modtoolsPage } from '/pages/modtools.js';
+import { broadcastsPage } from '/pages/broadcasts.js';
+import { newyearPage } from '/pages/newyear.js';
 import { monitoringPage, statusPagesPage } from '/pages/monitoring.js';
 import { customizationStudioPage } from '/pages/customization-studio.js';
 import { layoutBuilderPage } from '/pages/layout-widgets.js';
@@ -37,6 +40,7 @@ export const GROUPS = ['Server', 'Customize', 'Safety', 'Community', 'Tools'];
 
 export const MODULE_INFO = {
   moderation: ['gavel', 'Ban, kick, time out and warn members. Every action gets a numbered case.'],
+  modtools: ['shield-alert', 'Ghost ping catcher, keyword alerts, bulk channel cleaner and inactive member reports.'],
   approvals: ['shield-check', 'Punishment requests that wait for staff approval before they run.'],
   automod: ['shield-alert', 'Removes invites, links, banned words, mass mentions, caps and spam.'],
   honeypot: ['shield-alert', 'Decoy channel that traps compromised accounts, purges spam, and sends a recovery DM.'],
@@ -47,6 +51,8 @@ export const MODULE_INFO = {
   music: ['music', 'Plays music in voice channels. Needs a Lavalink server.'],
   tickets: ['ticket', 'Multi-category support tickets with intake forms, claim controls, ratings and transcripts.'],
   partnerships: ['users', 'Partnership tickets, staff approval, ping negotiation and automatic partner ad posts.'],
+  broadcasts: ['send', 'Mass DM broadcasts with audience filters, paced delivery and opt-outs.'],
+  newyear: ['calendar', 'Automatic New Year countdown and midnight messages in your server timezone.'],
   giveaways: ['gift', 'Giveaways members enter with a button. Start one with /giveaway start.'],
   tempvoice: ['mic', 'Joining a lobby channel creates a voice room the member controls.'],
   autoresponder: ['message-square-text', 'Replies automatically when a message matches a trigger.'],
@@ -1018,8 +1024,8 @@ const tempvoice = {
 export const SECTIONS = [
   overview, insightsPage, serverDoctorPage, appearance, modules, moduleStudioPage, auditPage, staffPage, granularPermsPage,
   customizationStudioPage, layoutBuilderPage, responseEditorPage,
-  moderation, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, honeypot, logging,
-  membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage,
+  moderation, modtoolsPage, moderationCenterPage, punishmentPresetsPage, approvalRequestsPage, accountabilityPage, shieldPage, automod, honeypot, logging,
+  membersPage, applicationsPage, supportInboxPage, welcome, invitesPage, leveling, starboardPage, rolemenus, suggestions, autoresponder, autothreadsPage, eventsPage, countingPage, gamesPage, customCommandsPage, alertsPage, broadcastsPage, newyearPage,
   embedsStudioPage, commandBuilderPage, automationToolsPage, monitoringPage, statusPagesPage, schedulesPage, minecraftPage, music, ticketsPage, partnershipsPage, tempvoice, statsPage,
   permissionsPage, workflowsPage, importPage,
 ];
